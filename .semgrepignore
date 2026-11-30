@@ -1,0 +1,2 @@
+# Deliberately fake credential required by the live suite's secret-refusal case.
+/scripts/fixtures/live-agent-credential/system_prompt.md

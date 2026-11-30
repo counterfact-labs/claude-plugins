@@ -4,15 +4,35 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { workflow } from './workflow-test-helpers.mjs';
+
+test('gitleaks cancels superseded PR scans and keeps each push scan independent', () => {
+  const { concurrency } = workflow('gitleaks.yml');
+  function run(event, runId) {
+    const context = { github: {
+      workflow: 'Gitleaks', event_name: event, run_id: runId, ref: 'refs/heads/main',
+      // GitHub expressions return an empty string for a missing event property.
+      event: { pull_request: { number: event === 'pull_request' ? 7 : '' } },
+    } };
+    return {
+      group: concurrency.group.replace(/\$\{\{(.*?)\}\}/g, (_, expression) => runInNewContext(expression, context)),
+      cancel: runInNewContext(concurrency['cancel-in-progress'].slice(3, -2), context),
+    };
+  }
+  const pr = run('pull_request', 100), nextPr = run('pull_request', 101);
+  assert.equal(pr.cancel, true);
+  assert.equal(pr.group, nextPr.group);
+  const push = run('push', 100), nextPush = run('push', 101);
+  assert.equal(push.cancel, false);
+  assert.notEqual(push.group, nextPush.group);
+  assert.notEqual(pr.group, push.group);
+});
 
 test('git scan expands the deliberate fixture fingerprint for only the scanned commits', t => {
   const root = mkdtempSync(join(tmpdir(), 'fixture-key-scan-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const parsed = spawnSync('python3', ['-c', 'import json,sys,yaml; print(json.dumps(yaml.load(sys.stdin,Loader=yaml.BaseLoader)))'], {
-    input: readFileSync(new URL('../.github/workflows/gitleaks.yml', import.meta.url), 'utf8'), encoding: 'utf8', timeout: 5000,
-  });
-  assert.equal(parsed.status, 0, parsed.stderr);
-  const program = JSON.parse(parsed.stdout).jobs.scan.steps.find(s => s.run).run;
+  const program = workflow('gitleaks.yml').jobs.scan.steps.find(s => s.run).run;
   const bin = join(root, 'bin'); mkdirSync(bin);
   const commit = 'b'.repeat(40);
   writeFileSync(join(bin, 'git'), '#!/bin/bash\nif [[ "$1" == rev-list ]]; then printf "%s\\n%s\\n" "$FAKE_COMMIT" "$CHANGED_COMMIT"; elif [[ "$1" == show ]]; then if [[ "$2" == c* ]]; then cat "$REPLACEMENT_FILE"; else cat "$FIXTURE_FILE"; fi; fi\n', { mode: 0o755 });

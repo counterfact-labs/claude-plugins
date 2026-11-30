@@ -299,6 +299,8 @@ async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows
 }
 function report(rows, config, key) {
   const clean = value => String(value ?? '').replaceAll(key, '[redacted]').replace(/[\r\n]/g, ' ');
+  // Escape Markdown table text only; this is not an HTML sanitizer.
+  // nosemgrep: javascript.audit.detect-replaceall-sanitization.detect-replaceall-sanitization
   const cell = value => clean(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;');
   console.log(`Live agent integration suite | total Counterfact cap $${(config.cap / 1e6).toFixed(2)} | per analysis $${(analysisCeilingMicro / 1e6).toFixed(2)}`);
   const table = ['| Agent | Case | Result | Reason |', '| --- | --- | --- | --- |'];
