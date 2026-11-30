@@ -6,9 +6,12 @@
 # Keep MCP completion evidence, CLI summary, console upload receipt and findings URL.
 # Free every run: sign-in, MCP startup from package @counterfact-labs/cli, supported
 # over-cap refusal, /setup (not-yet-live allowed) and README links.
-# Launches: published plugin release, manual dispatch, nightly at 03:23 Pacific,
+# Launches: plugin releases published by a user or external integration,
+# manual dispatch, nightly at 03:23 Pacific,
 # and hourly polling of npm latest, console /api/health revision, the production
 # relay release and the plugin CLI pin in .mcp.json (no cross-repo token).
+# Automatic releases in version.yml intentionally use github.token, so they do
+# not trigger release events here. Keep that token to avoid paid runs per bump.
 # Relay identity: POST https://relay.counterfactlabs.com:8443/health, version 2;
 # compare release.{releaseId,relayVersion,bundleVersion,workloadPolicySha256}.
 # Challenges, boot IDs and evidence change without a release and are not cached.

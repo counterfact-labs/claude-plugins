@@ -1,0 +1,26 @@
+name: Semgrep
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Only superseded PR runs may be cancelled; pushes keep separate groups.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # Released October 1, 2026 (Pacific); pin bytes as well as the version.
+    container: semgrep/semgrep:1.179.0@sha256:93963d9295a366f59e4850127b1550400ee7b388f04fe144e4a1f6325d96e01b
+    steps:
+      # Pin the checkout too, so an upstream tag change cannot change scan code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Scan locally without an app or token; .semgrepignore excludes planted flaws and recordings.
+      # Registry rule packs float; accept upstream updates while the scanner image stays pinned.
+      - run: semgrep scan --config p/default --config p/typescript --config p/nodejs --config p/secrets --error --metrics=off

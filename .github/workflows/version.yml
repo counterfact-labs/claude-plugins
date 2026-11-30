@@ -11,11 +11,11 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
       - name: Test plugin release checks
@@ -30,3 +30,40 @@ jobs:
       - name: Smoke test pinned npm CLI
         timeout-minutes: 3
         run: node scripts/smoke-mcp.mjs
+
+  release:
+    needs: version
+    # Set the repository variable PLUGIN_AUTO_RELEASE=false to pause publication.
+    # Use only github.token: these releases intentionally do not trigger the paid
+    # live-agent release workflow. Hourly polling still detects plugin CLI pin changes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PLUGIN_AUTO_RELEASE != 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: plugin-release-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Release a new plugin version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version .claude-plugin/plugin.json)"
+          previous="$(git show "$BASE_SHA:.claude-plugin/plugin.json" | jq -r .version)"
+          # Enabling this workflow must not backfill versions already shipped.
+          if [ "$version" = "$previous" ]; then
+            exit 0
+          fi
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          if grep -Fxq "$version" <<< "$tags"; then
+            exit 0
+          fi
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$version" --generate-notes

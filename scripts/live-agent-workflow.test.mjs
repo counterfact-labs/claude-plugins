@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { workflow as loadWorkflow } from './workflow-test-helpers.mjs';
 
-const workflowPath = new URL('../.github/workflows/live-agent-check.yml', import.meta.url);
+const workflow = env => loadWorkflow('live-agent-check.yml', env);
 const secretNames = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'COUNTERFACT_LIVE_TEST_KEY'];
 const pluginPin = JSON.parse(readFileSync(new URL('../.mcp.json', import.meta.url), 'utf8'))
   .mcpServers.counterfact.args.find(arg => arg.startsWith('@counterfact-labs/cli@'));
@@ -25,18 +26,6 @@ if [[ "\${@: -1}" == https://relay.counterfactlabs.com:8443/health ]]; then
 fi
 ${consoleProgram}
 `;
-}
-
-function workflow(env = process.env) {
-  assert.ok(existsSync(workflowPath), 'the live release analysis workflow must exist');
-  // BaseLoader preserves GitHub's on key instead of treating it as YAML 1.1 true.
-  const parsed = spawnSync('python3', ['-c',
-    'import json,sys\ntry:\n import yaml\nexcept ImportError:\n sys.exit("Workflow tests require Python 3 with PyYAML (python3 -m pip install PyYAML).")\njson.dump(yaml.load(sys.stdin, Loader=yaml.BaseLoader), sys.stdout)'], {
-    input: readFileSync(workflowPath, 'utf8'), env, encoding: 'utf8', timeout: 5000,
-  });
-  assert.ok(!parsed.error, 'Workflow tests require Python 3 with PyYAML: ' + parsed.error?.message);
-  assert.equal(parsed.status, 0, parsed.stderr);
-  return JSON.parse(parsed.stdout);
 }
 
 function temporary(t, prefix) {
@@ -457,7 +446,7 @@ test('any npm, console, relay release field or plugin pin change triggers both i
     const check = (env, want) => {
       const result = f.poll({ GITHUB_JOB: job, ...env }, program);
       assert.equal(result.status, 0, result.stderr);
-      assert.match(result.output, new RegExp('run=' + want + '\\n$'));
+      assert.ok(result.output.endsWith(`run=${want}\n`), result.output);
       assert.doesNotMatch(result.output + result.stdout + result.stderr, /private-evidence|bootId|challenge/);
     };
     check({}, false);
