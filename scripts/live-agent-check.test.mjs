@@ -380,6 +380,18 @@ for (const [raw, expected] of [['repeat_too_soon','repeat_too_soon'], ['relay_un
   assert.equal(r.calls.filter(c => c.name === 'model-work').length, 0);
 });
 
+test('CLI refusal diagnostics include structured kind in failure rows', async t => {
+  const r = await run(t, undefined, 'credential-new-wrong-kind');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  for (const output of [r.stdout, readFileSync(join(r.root, 'rows.txt'), 'utf8'), readFileSync(join(r.root, 'summary.md'), 'utf8')]) {
+    for (const backend of ['Claude', 'Codex']) {
+      const row = output.split('\n').find(line => line.includes(backend + ' | planted-credential |'));
+      assert.ok(row?.includes('MCP analysis did not complete successfully (reason: request_failed; exitCode: 1; kind: choose_agent)'), row ?? output);
+    }
+    assert.doesNotMatch(output, /fictional-private-diagnostic|fictional-provider-key|fictional-live-key/);
+  }
+});
+
 test('retains a completed MCP refusal when the coding agent exits nonzero', async t => {
   const r = await run(t, undefined, 'mcp-refusal-repeat_too_soon-agent-exit');
   assert.equal(r.status, 1, r.stdout+r.stderr);
