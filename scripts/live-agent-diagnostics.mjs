@@ -1,5 +1,5 @@
 // Public reason contracts from counterfact-local contract/cli-refusals.ts,
-// CLI 0.2.9 and origin/main. Syntax alone is unsafe: a token can be an identifier.
+// CLI 0.3.2 and origin/main. Syntax alone is unsafe: a token can be an identifier.
 // Unknown future codes stay unavailable until reviewed; never fall back to text.
 const reasons = new Set([
   'folder_too_large', 'low_balance', 'local_checks_paused', 'cli_update_required',
@@ -16,8 +16,14 @@ const reasons = new Set([
   'invalid_console_url', 'relay_unreachable', 'results_not_saved',
   'results_saved_report_failed', 'results_pending', 'results_discarded',
   'folder_busy', 'completion_settings_mismatch',
+  'choose_agent', 'no_agent', 'choose_scope', 'relay_closed', 'relay_local_closed',
+  'relay_frame_too_large', 'model_answer_invalid', 'relay_protocol_invalid',
+  'reservation', 'leak_refused', 'results_kept', 'preview_unreadable',
+  'preview_outdated', 'cli_version_too_old',
 ]);
 const reasonCode = value => reasons.has(value) ? value : 'not_reported';
+// Public result kinds from counterfact-local contracts/agent-choice.ts.
+const kinds = new Set(['choose_agent', 'no_agent', 'choose_scope']);
 const explanation = code => code === 'release_unavailable'
   ? '; Production release refuses this CLI/plugin (release_unavailable)'
   : code === 'low_balance' ? '; Live-test account balance is too low; top it up' : '';
@@ -25,7 +31,8 @@ const explanation = code => code === 'release_unavailable'
 export function mcpFailureMessage(structured) {
   const exitCode = Number.isSafeInteger(structured?.exitCode) ? structured.exitCode : 'not_reported';
   const code = reasonCode(structured?.reason);
-  return `MCP analysis did not complete successfully (reason: ${code}; exitCode: ${exitCode})${explanation(code)}`;
+  const kind = structured?.kind === undefined ? '' : `; kind: ${kinds.has(structured.kind) ? structured.kind : 'not_reported'}`;
+  return `MCP analysis did not complete successfully (reason: ${code}; exitCode: ${exitCode}${kind})${explanation(code)}`;
 }
 
 const stages = new Map([
