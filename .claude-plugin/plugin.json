@@ -1,6 +1,6 @@
 {
   "name": "counterfact",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Analyze an agent's prompt, skills, and tools with Counterfact.",
   "author": { "name": "Counterfact Labs" }
 }
