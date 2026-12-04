@@ -32,13 +32,118 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Prepare review verdict
+        id: prepare
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('node:fs');
+            const verdictPath = require('node:path').join(process.env.RUNNER_TEMP, `counterfact-review-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}.json`);
+            fs.writeFileSync(verdictPath, JSON.stringify({ status: 'skipped' }));
+            core.exportVariable('REVIEW_VERDICT_FILE', verdictPath);
+            core.setOutput('ready', 'false');
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo, pull_number: context.issue.number, per_page: 100,
+            });
+            // The Claude app refuses a review when this workflow differs from the default branch.
+            const reviewWorkflow = '.github/workflows/claude-code-review.yml';
+            const changed = files.some(file => file.filename === reviewWorkflow || file.previous_filename === reviewWorkflow);
+            core.setOutput('workflow_changed', String(changed));
+            if (!changed) {
+              const comments = await github.paginate(github.rest.pulls.listReviewComments, {
+                ...context.repo, pull_number: context.issue.number, per_page: 100,
+              });
+              core.setOutput('last_comment_id', String(comments.reduce((last, comment) => Math.max(last, comment.id), 0)));
+              core.setOutput('ready', 'true');
+            }
+
       - name: Claude code review
+        id: claude-review
+        if: steps.prepare.outputs.ready == 'true'
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
           prompt: |
-            /code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}
+            /code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }} --comment
             Override any plugin exclusion of missing test coverage, pass this rule to every review and validation agent, and report an Important finding named "No test for the changed behaviour" when a PR changes behaviour (beyond docs, comments, config values, or dependency bumps) and adds or changes no test covering that behaviour.
-          claude_args: "--max-turns 20"
+            Review exactly the pull request head commit ${{ github.event.pull_request.head.sha }}. Earlier Claude comments must not stop this review: review current head even if command returns early; continue review yourself.
+            Never post a top-level PR summary, review body, or completion comment. Keep posting inline findings as usual; the workflow owns the summary.
+            Before finishing, including every early stop and re-review, use Bash printf to write exactly one JSON object to the file named by the REVIEW_VERDICT_FILE environment variable. Always write the verdict even when there are no new inline comments.
+            Write {"status":"no_issues"} only after a completed review finds no issues; write {"status":"issues"} if issues remain, including findings already reported on an earlier review; write {"status":"skipped"} if the review cannot complete. Never infer no issues from the absence of new inline comments. Do not change this verdict file's path.
+          claude_args: >-
+            --max-turns 20 --allowedTools "Read" "Bash(printf:*)" "mcp__github_inline_comment__create_inline_comment"
+
+      - name: Publish review summary
+        id: summary
+        if: always()
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          REVIEW_OUTCOME: ${{ steps.claude-review.outcome }}
+          WORKFLOW_CHANGED: ${{ steps.prepare.outputs.workflow_changed }}
+          LAST_COMMENT_ID: ${{ steps.prepare.outputs.last_comment_id }}
+        with:
+          github-token: ${{ github.token }}
+          script: &review-summary |
+            const marker = '<!-- counterfact-review-summary -->';
+            const sha = context.payload.pull_request.head.sha.slice(0, 7);
+            let text = `Claude review: skipped for ${sha} because the review did not complete.`;
+            if (process.env.SKIP_REASON === 'dependabot') {
+              text = `Claude review: skipped for ${sha} because Dependabot pull requests are not reviewed.`;
+            } else if (process.env.WORKFLOW_CHANGED === 'true') {
+              text = `Claude review: skipped for ${sha} because this pull request changes the review workflow, which the review cannot check.`;
+            } else if (process.env.REVIEW_OUTCOME === 'success') {
+              try {
+                const verdict = JSON.parse(require('node:fs').readFileSync(process.env.REVIEW_VERDICT_FILE, 'utf8'));
+                const baseline = Number(process.env.LAST_COMMENT_ID);
+                if (['no_issues', 'issues'].includes(verdict.status) && process.env.LAST_COMMENT_ID && Number.isSafeInteger(baseline) && baseline >= 0) {
+                  const comments = await github.paginate(github.rest.pulls.listReviewComments, {
+                    ...context.repo, pull_number: context.issue.number, per_page: 100,
+                  });
+                  const count = comments.filter(comment => comment.id > baseline &&
+                    comment.user?.type === 'Bot' && comment.user.login === 'claude[bot]' &&
+                    comment.commit_id === context.payload.pull_request.head.sha && !comment.in_reply_to_id).length;
+                  if (verdict.status === 'issues') {
+                    text = `Claude review: issues found in ${sha}. ${count} inline ${count === 1 ? 'finding' : 'findings'} posted. See the inline comments.`;
+                  } else if (count === 0) {
+                    text = `Claude review: no issues found in ${sha}.`;
+                  }
+                }
+              } catch {
+                core.warning('The review verdict could not be confirmed; reporting a skipped review.');
+              }
+            }
+            const body = `${marker}\n${text}`;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo, issue_number: context.issue.number, per_page: 100,
+            });
+            // A cancelled older run must not overwrite a newer head's summary.
+            const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number: context.issue.number });
+            if (pull.head.sha !== context.payload.pull_request.head.sha) return;
+            // Only the workflow token owns these summaries; never replace a person's comment.
+            const summaries = comments.filter(comment => comment.user?.type === 'Bot' &&
+              comment.user.login === 'github-actions[bot]' && comment.body?.includes(marker));
+            if (summaries.length) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: summaries[0].id, body });
+              for (const duplicate of summaries.slice(1)) {
+                await github.rest.issues.deleteComment({ ...context.repo, comment_id: duplicate.id });
+              }
+            } else {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+            }
+
+  dependabot-summary:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Publish skipped review summary
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          SKIP_REASON: dependabot
+        with:
+          github-token: ${{ github.token }}
+          script: *review-summary
