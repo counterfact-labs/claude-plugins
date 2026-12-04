@@ -568,3 +568,13 @@ test('alert workflow invokes the issue client with its token and only posts safe
   assert.match(failure.stderr, /Live agent issue reporting failed/);
   assert.doesNotMatch(failure.stdout + failure.stderr, /private-token|fictional-github-token|private-file-content/);
 });
+
+test('paid workflow leaves environment sanitizing to the harness and preserves paid check arguments', t => {
+  const step = workflow().jobs.live.steps.find(step => step.id === 'analysis');
+  const root = temporary(t, 'live-background-workflow-');
+  mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts/live-agent-check.sh'), '#!/bin/bash\n[[ ${CF_MCP_BACKGROUND:-} == 0 ]] || exit 23\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const r = shell(step.run, { CF_MCP_BACKGROUND: '0' }, root);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'run\n--confirm-paid\n--max-dollars\n15\n--timeout-seconds\n900\n');
+});

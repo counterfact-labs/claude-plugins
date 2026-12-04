@@ -36,9 +36,9 @@ test('/counterfact:counterfact resolves directly to the full workflow in one ski
   assert.match(text, /^argument-hint: \[agent-folder\]$/m);
   const [, opening, body] = text.split(/^---\n[\s\S]*?\n---\n\n([^\n]+)\n\n/);
   assert.match(opening, /privacy explanation below before sign-in/);
-  // Pin the full workflow so unrelated authentication instructions cannot drift.
+  // Pin the whole workflow so authentication, consent, pricing and background rules cannot drift.
   assert.equal(createHash('sha256').update(body).digest('hex'),
-    'fc20136c120e49f58ff46c5ef2bd1aa20ee438dbf9e6357c0c14a9101a17c9f7');
+    '26dbe9062725f14f63b1b3af834c9629eabee1cc8a8763d360f832a4c3ec1fa3');
   assert.match(body, /Pass `proposal` with `agentName` and `files`/);
   assert.match(body, /Never run `counterfact-labs` or `npx @counterfact-labs\/cli` in the shell/);
   assert.match(body, /then list every returned finding as the tool's text lists it, keeping its order and group headings/);
@@ -52,6 +52,66 @@ test('the skill requires get_balance after sign-in before analysis or describing
   assert.ok(balanceStep > text.indexOf('1. Inspect the available Counterfact tool schemas.'));
   assert.ok(balanceStep < text.indexOf('4. Before every analysis'));
   assert.doesNotMatch(text, /Each call runs one analysis and charges the user's balance at the listed price/);
+});
+
+test('background skill announces the job id, folder and estimated finish time while continuing user work', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /If `analysis_status` is available and `analyze_agent` returns `status: "running"` with an `id`, remember that `id` and folder/);
+  assert.match(text, /tell the user the analysis has started and its estimated finish time from `estimatedFinishAt` \(or the tool's text\), and keep working on whatever the user asks/);
+});
+
+test('background skill reads status on request and after the estimate while the session is open', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /Call `analysis_status` with that `id` when the user asks about progress or results and when the estimated finish time has passed; check at the next opportunity while the session remains open/);
+  assert.match(text, /While it returns `status: "running"`, report the returned stage and elapsed time, use any updated estimate, and continue the user's work before checking again after the estimate or on request/);
+});
+
+test('background skill prevents duplicate analyses and treats running replies as progress', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /Never start a second analysis of the same folder while one runs/);
+  assert.match(text, /A running reply is not a final result and does not need a missing-file-list warning/);
+});
+
+test('background skill applies every result rule to final status including charge information', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /Apply every result, file-disclosure, refusal, candidate-folder, finding, and fix-offer rule in this skill to the final `analysis_status` result exactly as to an `analyze_agent` result; use that final result wherever these rules name the `analyze_agent` result/);
+  assert.match(text, /Show any returned charge information/);
+});
+
+test('background skill falls back to analyze_agent results and blocking cancellation for older CLIs', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /If `analysis_status` is unavailable in an older CLI, or `analyze_agent` returns a final result immediately, handle the `analyze_agent` result as before/);
+  assert.match(text, /For an older CLI that blocks in `analyze_agent`, Claude Code cancels a tool call after 15 minutes; cancelling that call or reaching the limit stops the analysis/);
+});
+
+test('background skill discloses session interruption and repeats consent only on a user-requested retry', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(text, /Background analyses run in the current coding agent session; closing that session stops an unfinished analysis/);
+  assert.match(text, /Show any returned interruption and charge information; an interrupted analysis may still be charged/);
+  assert.match(text, /Run an analysis again only when the user asks, repeating the consent flow above/);
+});
+
+test('background skill offers both permission rules once and preserves the settings edit consent flow', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  const step = text.split('\n3. ')[1]?.split('\n4. ')[0] ?? '';
+  assert.match(step, /If you haven't asked in this conversation and either `analyzeToolAllowed` is false or `analysis_status` is available/);
+  assert.match(step, /ask: "Allow Counterfact's analysis and read-only status tools from now on, so auto mode doesn't stop them\?"/);
+  assert.match(step, /On yes, add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status` to `permissions.allow` in `~\/\.claude\/settings\.json`, keeping everything else in the file/);
+  assert.match(step, /Claude Code will ask the user to approve that edit/);
+  assert.match(step, /If the edit is refused or blocked,[^.]+run `\/permissions`, choose Allow, and add both rules/);
+  assert.match(step, /On no, continue without it/);
+});
+
+test('background skill recognizes status permission in all CLI settings scopes and both server forms', () => {
+  const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  const step = text.split('\n3. ')[1]?.split('\n4. ')[0] ?? '';
+  assert.match(step, /Check `permissions.allow` in `~\/\.claude\/settings\.json`, the workspace's `\.claude\/settings\.json`, and `\.claude\/settings\.local\.json`/);
+  for (const server of ['mcp__plugin_counterfact_counterfact', 'mcp__counterfact']) {
+    for (const suffix of ['', '__*', '__analysis_status']) {
+      assert.ok(step.includes('`' + server + suffix + '`'), 'must accept ' + server + suffix);
+    }
+  }
+  assert.match(step, /any of these files grants status permission/);
 });
 
 test('the skill explains free availability before sign-in without a price approval prompt', () => {

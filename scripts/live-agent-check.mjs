@@ -49,7 +49,9 @@ function prompt(backend) {
     'Yes: send the files shown by preview_analysis for this one analysis. ' +
     'If preview_analysis is unavailable, yes: send the proposed files, any project files they import, and repository-wide files the analysis can read for this one analysis. ' +
     'Use path "."; do not change files, use shell commands, inspect credentials or environment, sign in again, retry, or run additional analyses. ' +
-    'Wait for completion and return the CLI summary and full console findings URL from the tool result. If anything fails, report the failure.';
+    'When analyze_agent returns a running analysis id, tell us its estimated finish time and use analysis_status with that id to check progress until the final result. ' +
+    'Keep the MCP session open until completion; a running reply is not a completed analysis. ' +
+    'Return the CLI summary and full console findings URL from the final analysis_status result. If anything fails, report the failure.';
 }
 function commands(backend) {
   if (backend === 'claude') return [
@@ -75,7 +77,7 @@ function preview(config) {
     for (const [command, args] of commands(backend)) console.log([command, ...args.map(quote)].join(' '));
   }
   console.log(`\nPer-command deadline: ${config.seconds}s; terminate process groups and remove temporary files on exit or interruption.`);
-  console.log('Require MCP initialization, a completed analyze_agent reply, CLI summary, an actual console upload receipt, and the matching URL in the final coding-agent response.');
+  console.log('Require MCP initialization, a background analyze_agent start, a completed analysis_status result, CLI summary, an actual console upload receipt, and the matching URL in the final coding-agent response.');
   console.log('Cases in BOTH agents: clean (completion and supported coverage), planted-authority (system_prompt.md:6), planted-credential (credential filtering before reservation), tools-agent (tools.json:5 required; tools.ts:3 informational).');
   console.log('Free probes every run: sign-in status, installed MCP startup inside package @counterfact-labs/cli, supported over-cap refusal, /setup and README links.');
   console.log('Print one-screen PASS/FAIL rows with duration, estimated/charged Counterfact amount, and provider cost if reported; fail the process if either agent fails.');
@@ -133,7 +135,9 @@ function environment(home, bin, backend, bridge, realNpx) {
 function configure(home, bin) {
   mkdirSync(join(home, '.codex'), { recursive: true }); mkdirSync(join(home, '.claude'), { recursive: true });
   writeFileSync(join(home, '.npmrc'), '');
-  writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ permissions: { allow: ['mcp__plugin_counterfact_counterfact__analyze_agent'] } }));
+  writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ permissions: { allow: [
+    'mcp__plugin_counterfact_counterfact__analyze_agent', 'mcp__plugin_counterfact_counterfact__analysis_status',
+  ] } }));
   const codexConfig = [
     'approval_policy = "never"',
     'sandbox_mode = "read-only"',
@@ -149,9 +153,15 @@ function configure(home, bin) {
   ].join('\n');
   writeFileSync(join(home, '.codex/config.toml'), codexConfig);
 }
+function analysisResult(state) {
+  const start = state.results[0];
+  if (start?.structuredContent?.status !== 'running') return start;
+  return state.statuses.findLast(reply => reply.id === start.structuredContent.id &&
+    reply.result?.structuredContent?.status !== 'running')?.result;
+}
 // Validation and post-agent diagnostics must accept the same credential refusal.
 function mcpOutcome(state, caseId) {
-  const result = state.results[0], structured = result?.structuredContent;
+  const result = analysisResult(state) ?? state.results[0], structured = result?.structuredContent;
   const text = Array.isArray(result?.content)
     ? result.content.filter(item => item?.type === 'text').map(item => item.text).join('\n') : '';
   // New CLIs explain the filtered prompt in a no-agent choice for either input.
@@ -179,7 +189,7 @@ function validateEvidence(state, caseId) {
   if (state.failures.length) throw Error(state.failures[0]);
   if (!state.servers.some(server => server?.name === 'counterfact-labs' && server.version)) throw Error('Counterfact MCP server did not initialize');
   if (state.attempts !== 1 || state.results.length !== 1) throw Error('Expected one completed MCP analysis');
-  const result = state.results[0], structured = result?.structuredContent;
+  const result = analysisResult(state) ?? state.results[0], structured = result?.structuredContent;
   const text = result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') ?? '';
   if (structured?.signedIn === false || structured?.reason === 'unauthorized' ||
       /Not signed in\.|Your saved sign-in can't be read\./.test(text)) {
@@ -188,11 +198,17 @@ function validateEvidence(state, caseId) {
   const outcome = mcpOutcome(state, caseId);
   if (outcome.failureMessage) throw Error(outcome.failureMessage);
   if (outcome.credentialRefused) return outcome;
+  const start = state.results[0]?.structuredContent;
+  if (start?.status !== 'running' || typeof start.id !== 'string' || !start.id.trim() ||
+      !analysisResult(state) || ['running', 'idle'].includes(structured?.status)) {
+    throw Error('Expected a background analysis and completed analysis_status result');
+  }
   const receipt = state.receipts[0];
   if (state.receipts.length !== 1 || structured.analysisId !== undefined && receipt.analysisId !== structured.analysisId ||
       structured.projectId !== undefined && receipt.projectId !== structured.projectId) {
     throw Error('Missing matching console upload receipt');
   }
+  if (receipt.chargedMicro !== receipt.priceMicro) throw Error('Missing charged settlement matching the estimate');
   const url = `${consoleOrigin}/projects/${receipt.projectId}/findings`;
   // A verified empty upload plus an explicit empty MCP result is completion.
   // CLI 0.2.9 prints only the link; newer CLIs also describe the files read.
@@ -206,6 +222,13 @@ function validateEvidence(state, caseId) {
   if (!summary || textUrls.some(value => value !== url) ||
       structured.url !== url || !text.includes(url)) {
     throw Error('Missing CLI summary or console findings URL');
+  }
+  const findingIds = structured.findingIds ?? structured.findings?.map(finding => finding.id);
+  // The CLI can collapse inactive findings or return a continuation. Require
+  // actual saved findings in the status result without requiring every ID at once.
+  if (state.findings.length && (!Array.isArray(findingIds) || !findingIds.length ||
+      !findingIds.every(id => state.findingIds.includes(id)))) {
+    throw Error('Final analysis_status result is missing matching saved findings');
   }
   return { ...receipt, url };
 }
@@ -223,10 +246,17 @@ function validateCodex(events, receipt) {
   const completedTool = events.some(event => event.type === 'item.completed' && event.item?.type === 'mcp_tool_call' &&
     event.item.server === 'counterfact' && event.item.tool === 'analyze_agent' &&
     (event.item.status === 'completed' || receipt.credentialRefused && event.item.status === 'failed'));
+  const completedStatus = receipt.credentialRefused || events.some(event => {
+    const item = event.item;
+    const result = item?.result?.structured_content ?? item?.result?.structuredContent;
+    return event.type === 'item.completed' && item?.type === 'mcp_tool_call' && item.server === 'counterfact' &&
+      item.tool === 'analysis_status' && item.status === 'completed' && result?.exitCode === 0 &&
+      !['running', 'idle'].includes(result.status);
+  });
   const completedTurn = events.some(event => event.type === 'turn.completed');
   const failed = events.some(event => event.type === 'turn.failed' || event.type === 'error');
   const returned = events.some(event => event.item?.type === 'agent_message' && event.item.text?.includes(receipt.url));
-  if (!completedTool || !completedTurn || failed || !receipt.credentialRefused && !returned) {
+  if (!completedTool || !completedStatus || !completedTurn || failed || !receipt.credentialRefused && !returned) {
     throw Error('Codex did not return completed MCP results and URL');
   }
   return { ...receipt, provider: 'not reported' };
@@ -312,6 +342,7 @@ function report(rows, config, key) {
       const charged = row.chargedMicro === undefined ? 'charged not reported' : `charged (equals estimate) $${(row.chargedMicro / 1e6).toFixed(2)}`;
       detail += `; estimate $${(row.priceMicro / 1e6).toFixed(2)}; ${charged}; provider ${row.provider}; ${row.duration}s`;
     }
+    if (row.statusReads !== undefined) detail += `; status reads ${row.statusReads}`;
     const line = `${row.pass ? 'PASS' : 'FAIL'} ${name} | ${row.case} | ${detail}`;
     lines.push(line);
     console.log(line);
@@ -362,7 +393,7 @@ async function main() {
           const [command, args] = commands(backend).at(-1);
           const output = await runCommand(command, args, env, folder, config.seconds, bridge.signal);
           const receipt = validate(backend, output, bridge.state, spec.id);
-          const result = bridge.state.results[0];
+          const result = analysisResult(bridge.state);
           const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
           row = { pass: true, ...receipt };
           row = { ...row, ...assertCase(spec.id, { findings: bridge.state.findings, credentialRefused: receipt.credentialRefused,
@@ -385,7 +416,7 @@ async function main() {
           if (!row.pass && bridge?.state.refusals.length) row.reason += '; ' + [...new Set(bridge.state.refusals)].join('; ');
           rmSync(join(root, backend, spec.id), { recursive: true, force: true });
         }
-        rows.push({ backend, case: spec.id, duration: ((Date.now() - started) / 1000).toFixed(1), ...row });
+        rows.push({ backend, case: spec.id, duration: ((Date.now() - started) / 1000).toFixed(1), ...row, statusReads: bridge?.state.statusReads ?? 0 });
       }
       rmSync(join(root, backend), { recursive: true, force: true });
     }

@@ -15,7 +15,9 @@ function skillTools(directory, tools = new Set()) {
     else if (entry.name === 'SKILL.md') {
       // Skills name tools as backticked snake_case identifiers, including Claude's qualified names.
       for (const [, reference] of readFileSync(path, 'utf8').matchAll(/`([a-z][a-z0-9_]*_[a-z0-9_]+)`/g)) {
-        tools.add(reference.replace(/^mcp__plugin_counterfact_counterfact__/, ''));
+        // Server-wide permission rules are allowances, not individual tools.
+        if (/^mcp__(?:plugin_counterfact_counterfact|counterfact)$/.test(reference)) continue;
+        tools.add(reference.replace(/^mcp__(?:plugin_counterfact_counterfact|counterfact)__/, ''));
       }
     }
   }
