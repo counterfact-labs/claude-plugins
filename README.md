@@ -23,7 +23,7 @@ The plugin uses `https://app.counterfactlabs.com` by default. Run the login comm
 
 When you ask for an analysis, Claude runs it; a new workspace's first analysis is free, and later analyses are charged to your balance. If your balance doesn't cover it, Claude shows a link to top up; prices are on the top-up page. Claude tells you the estimated finish time and keeps working on your other requests while the analysis runs. It checks progress when you ask and after the estimated time. After results, Claude shows the full-results link and every finding, then offers to fix the most serious finding, preferring ones that affect the agent's users. It uses the finding's explanation, quoted lines, and suggested fixes. After edits, it suggests an analysis and waits for you to ask for it.
 
-The plugin starts `npx -y --prefix="${CLAUDE_PLUGIN_ROOT}" @counterfact-labs/cli@0.3.5 mcp` on your computer (an exact version, updated when the plugin adopts a new CLI release). Analyses run in the background in your current Claude Code session. Closing the session stops an unfinished analysis, which may still be charged. If it stops, ask Claude to run it again when you're ready. Results appear on the project's findings page at the link Claude shows. The plugin version also advances for skill changes without changing the CLI pin, so `claude plugin update counterfact@counterfact-labs` picks up those releases.
+The plugin starts `npx -y --prefix="${CLAUDE_PLUGIN_ROOT}" @counterfact-labs/cli@0.3.6 mcp` on your computer (an exact version, updated when the plugin adopts a new CLI release). Analyses run in the background in your current Claude Code session. Closing the session stops an unfinished analysis, which may still be charged. If it stops, ask Claude to run it again when you're ready. Results appear on the project's findings page at the link Claude shows. The plugin version also advances for skill changes without changing the CLI pin, so `claude plugin update counterfact@counterfact-labs` picks up those releases.
 
 ## Codex
 
@@ -33,7 +33,7 @@ Add these lines to `~/.codex/config.toml` to connect the Counterfact MCP server.
 ```toml
 [mcp_servers.counterfact]
 command = "npx"
-args = ["-y", "@counterfact-labs/cli@0.3.5", "mcp"]
+args = ["-y", "@counterfact-labs/cli@0.3.6", "mcp"]
 startup_timeout_sec = 120
 tool_timeout_sec = 900
 default_tools_approval_mode = "approve"
