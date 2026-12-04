@@ -9,17 +9,26 @@ const script = new URL("./pr-description.mts", import.meta.url);
 const template = new URL("../PULL_REQUEST_TEMPLATE.md", import.meta.url);
 const complete = "## What changed and why\nFix retry handling.\n\n## How it was tested\nRan the retry tests.\n\n## What users will see\nFailed requests retry once.\n";
 
-test("Claude review skips Dependabot PRs regardless of who runs the workflow", () => {
+test("Claude review gates same-repo and fork PRs by author regardless of who runs the workflow", () => {
   const workflow = readFileSync(new URL("../workflows/claude-code-review.yml", import.meta.url), "utf8");
   const job = workflow.match(/^ {2}review:\r?\n((?: {4}[^\r\n]*(?:\r?\n|$)|[ \t]*\r?\n)*)/m)?.[1];
   const condition = job?.match(/^ {4}if: (.+)$/m)?.[1];
   assert.ok(condition, "review must have a job-level condition");
   const expression = condition.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
-  for (const [author, expected] of [["dependabot[bot]", false], ["contributor", true], ["renovate[bot]", true]] as const) {
+  for (const [author, headRepository, expected] of [
+    ["contributor", "fictional/repo", true],
+    ["dependabot[bot]", "fictional/repo", false],
+    ["renovate[bot]", "fictional/repo", true],
+    ["contributor", "contributor/fork", false],
+    ["dependabot[bot]", "contributor/fork", false],
+    ["renovate[bot]", "contributor/fork", false],
+  ] as const) {
     for (const actor of ["dependabot[bot]", "maintainer"]) {
       for (const triggering_actor of ["dependabot[bot]", "maintainer"]) {
-        const github = { actor, triggering_actor, event: { pull_request: { user: { login: author } } } };
-        assert.equal(runInNewContext(expression, { github }), expected, `${author}: ${actor}, rerun by ${triggering_actor}`);
+        const github = { actor, triggering_actor, repository: "fictional/repo", event: { pull_request: {
+          user: { login: author }, head: { repo: { full_name: headRepository } },
+        } } };
+        assert.equal(runInNewContext(expression, { github }), expected, `${author} from ${headRepository}: ${actor}, rerun by ${triggering_actor}`);
       }
     }
   }
