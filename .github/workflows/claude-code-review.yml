@@ -4,6 +4,9 @@ name: Claude Code Review
 # Setup (steps 1 and 2 are required for reviews):
 #   1. Add the repository secret ANTHROPIC_API_KEY (Settings -> Secrets and
 #      variables -> Actions).
+#      Arya must also add ANTHROPIC_API_KEY as a Dependabot secret in each repo
+#      (Settings -> Secrets and variables -> Dependabot). Dependabot reviews
+#      require this secret and fail when it is missing.
 #   2. Install the Claude GitHub app: https://github.com/apps/claude
 #      The app provides the token and the MCP tools the code-review skill uses to
 #      post inline review comments; without it the skill runs but cannot post.
@@ -28,7 +31,7 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.pull_request.user.login != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       REVIEW_PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
@@ -126,6 +129,7 @@ jobs:
         uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_bots: "dependabot[bot]"
           # The official marketplace's reserved name rejects local checkouts.
           # The pinned action requires URLs ending in .git, so it cannot accept a ref suffix:
           # https://github.com/anthropics/claude-code-action/blob/4411a9e9b0283becf4b924f7bce360fd7756c78c/base-action/src/install-plugins.ts
@@ -153,7 +157,7 @@ jobs:
           REVIEW_VERDICT_PATH: ${{ runner.temp }}/${{ env.REVIEW_VERDICT_FILE }}
         with:
           github-token: ${{ github.token }}
-          script: &review-summary |
+          script: |
             const marker = '<!-- counterfact-review-summary -->';
             const sha = process.env.REVIEW_HEAD;
             const short = sha.slice(0, 7);
@@ -162,30 +166,26 @@ jobs:
             const isCurrent = async () => (await github.rest.pulls.get(pull)).data.head.sha === sha;
             if (!await isCurrent()) return;
             let sentence = `Claude review: skipped for ${short} because the review did not complete.`;
-            if (process.env.REVIEW_SKIP_REASON === 'dependabot') {
-              sentence = `Claude review: skipped for ${short} because Dependabot pull requests are not reviewed.`;
-            } else {
-              try {
-                const files = await github.paginate(github.rest.pulls.listFiles, { ...pull, per_page: 100 });
-                if (files.some(file => [file.filename, file.previous_filename].includes('.github/workflows/claude-code-review.yml'))) {
-                  sentence = `Claude review: skipped for ${short} because this pull request changes the review workflow, which the review cannot check.`;
-                } else if (process.env.REVIEW_CONCLUSION === 'success' && process.env.REVIEW_EXECUTION === 'success') {
-                  const verdict = JSON.parse(require('node:fs').readFileSync(process.env.REVIEW_VERDICT_PATH, 'utf8'));
-                  const baseline = JSON.parse(process.env.REVIEW_INLINE_COMMENT_IDS);
-                  if (verdict?.sha === sha && ['clean', 'issues'].includes(verdict.result) &&
-                      typeof verdict.reason === 'string' && verdict.reason.length > 0 &&
-                      Array.isArray(baseline) && baseline.every(id => Number.isSafeInteger(id) && id >= 0)) {
-                    const comments = await github.paginate(github.rest.pulls.listReviewComments, { ...pull, per_page: 100 });
-                    const count = comments.filter(comment => comment.user?.login === 'claude[bot]' &&
-                      comment.commit_id === sha && !comment.in_reply_to_id && !baseline.includes(comment.id)).length;
-                    sentence = verdict.result === 'issues' || count > 0
-                      ? `Claude review: issues found in ${short}. ${count} inline ${count === 1 ? 'finding' : 'findings'} posted. See the inline comments.`
-                      : `Claude review: no issues found in ${short}.`;
-                  }
+            try {
+              const files = await github.paginate(github.rest.pulls.listFiles, { ...pull, per_page: 100 });
+              if (files.some(file => [file.filename, file.previous_filename].includes('.github/workflows/claude-code-review.yml'))) {
+                sentence = `Claude review: skipped for ${short} because this pull request changes the review workflow, which the review cannot check.`;
+              } else if (process.env.REVIEW_CONCLUSION === 'success' && process.env.REVIEW_EXECUTION === 'success') {
+                const verdict = JSON.parse(require('node:fs').readFileSync(process.env.REVIEW_VERDICT_PATH, 'utf8'));
+                const baseline = JSON.parse(process.env.REVIEW_INLINE_COMMENT_IDS);
+                if (verdict?.sha === sha && ['clean', 'issues'].includes(verdict.result) &&
+                    typeof verdict.reason === 'string' && verdict.reason.length > 0 &&
+                    Array.isArray(baseline) && baseline.every(id => Number.isSafeInteger(id) && id >= 0)) {
+                  const comments = await github.paginate(github.rest.pulls.listReviewComments, { ...pull, per_page: 100 });
+                  const count = comments.filter(comment => comment.user?.login === 'claude[bot]' &&
+                    comment.commit_id === sha && !comment.in_reply_to_id && !baseline.includes(comment.id)).length;
+                  sentence = verdict.result === 'issues' || count > 0
+                    ? `Claude review: issues found in ${short}. ${count} inline ${count === 1 ? 'finding' : 'findings'} posted. See the inline comments.`
+                    : `Claude review: no issues found in ${short}.`;
                 }
-              } catch {
-                core.warning('The review verdict or inline findings could not be read.');
               }
+            } catch {
+              core.warning('The review verdict or inline findings could not be read.');
             }
             const body = `${marker}\n${sentence}`;
             const comments = await github.paginate(github.rest.issues.listComments, { ...issue, per_page: 100 });
@@ -301,23 +301,9 @@ jobs:
           REVIEW_CONCLUSION: ${{ steps.review.outputs.conclusion }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          allowed_bots: "dependabot[bot]"
           prompt: "Run ${{ runner.temp }}/claude-approve.sh and do nothing else."
           claude_args: >-
             --setting-sources user
             --max-turns 3 --permission-mode dontAsk --tools "Bash" --strict-mcp-config
             --allowedTools "Bash(${{ runner.temp }}/claude-approve.sh)"
-
-  dependabot-summary:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Update skipped review summary
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        env:
-          REVIEW_HEAD: ${{ github.event.pull_request.head.sha }}
-          REVIEW_SKIP_REASON: dependabot
-        with:
-          github-token: ${{ github.token }}
-          script: *review-summary

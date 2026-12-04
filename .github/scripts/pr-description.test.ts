@@ -17,7 +17,7 @@ test("Claude review gates same-repo and fork PRs by author regardless of who run
   const expression = condition.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
   for (const [author, headRepository, expected] of [
     ["contributor", "fictional/repo", true],
-    ["dependabot[bot]", "fictional/repo", false],
+    ["dependabot[bot]", "fictional/repo", true],
     ["renovate[bot]", "fictional/repo", true],
     ["contributor", "contributor/fork", false],
     ["dependabot[bot]", "contributor/fork", false],

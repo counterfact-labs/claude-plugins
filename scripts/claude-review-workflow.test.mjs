@@ -8,10 +8,10 @@ import { runInNewContext } from "node:vm";
 import { workflow as parseWorkflow } from "./workflow-test-helpers.mjs";
 const workflows = { "claude-code-review.yml": parseWorkflow("claude-code-review.yml") };
 const missingTestRule = 'Override any plugin exclusion of missing test coverage, pass this rule to every review and validation agent, and report an Important finding named "No test for the changed behaviour" when a PR changes behaviour (beyond docs, comments, config values, or dependency bumps) and adds or changes no test covering that behaviour.';
-test("Claude review skips Dependabot PRs regardless of who runs the workflow", () => {
+test("Claude reviews Dependabot PRs regardless of who runs the workflow", () => {
     const condition = workflows["claude-code-review.yml"].jobs.review.if;
     assert.ok(condition, "review must have a job-level condition");
-    for (const [author, expected] of [["dependabot[bot]", false], ["contributor", true], ["renovate[bot]", true]]) {
+    for (const [author, expected] of [["dependabot[bot]", true], ["contributor", true], ["renovate[bot]", true]]) {
         for (const actor of ["dependabot[bot]", "maintainer"]) {
             for (const triggering_actor of ["dependabot[bot]", "maintainer"]) {
                 const github = { actor, triggering_actor, repository: "fictional/repo", event: { pull_request: { user: { login: author }, head: { repo: { full_name: "fictional/repo" } } } } };
@@ -20,7 +20,7 @@ test("Claude review skips Dependabot PRs regardless of who runs the workflow", (
         }
     }
 });
-for (const name of ["review", "dependabot-summary"]) {
+for (const name of ["review"]) {
     test(`${name} only runs on same-repository pull requests`, () => {
         const condition = workflows["claude-code-review.yml"].jobs[name].if;
         for (const sameRepo of [true, false]) {
@@ -28,7 +28,7 @@ for (const name of ["review", "dependabot-summary"]) {
                 const github = { repository: "fictional/repo", event: { pull_request: {
                     user: { login: author }, head: { repo: { full_name: sameRepo ? "fictional/repo" : "contributor/fork" } },
                 } } };
-                const expected = sameRepo && (name === "review" ? author !== "dependabot[bot]" : author === "dependabot[bot]");
+                const expected = sameRepo;
                 assert.equal(evaluate(condition, { github }), expected, `${name}: ${author}, sameRepo=${sameRepo}`);
             }
         }
@@ -61,16 +61,34 @@ test("every Claude review prepares a verdict and posts a trusted summary before 
     assert.doesNotMatch(String(summary.with?.script), /\$\{\{/);
     assert.match(prepare.run, /Never post a top-level summary comment/);
 });
-test("Dependabot only gets a token-only skipped summary job", () => {
-    const job = workflows["claude-code-review.yml"].jobs["dependabot-summary"];
-    assert.ok(job, "Dependabot needs a separate summary without unskipping review");
-    assert.deepEqual(job.permissions, { "pull-requests": "write" });
-    for (const author of ["dependabot[bot]", "contributor"]) {
-        const github = { repository: "fictional/repo", event: { pull_request: { user: { login: author }, head: { repo: { full_name: "fictional/repo" } } } } };
-        assert.equal(evaluate(job.if, { github }), author === "dependabot[bot]");
+test("Dependabot uses the normal review summary without a separate skipped job", () => {
+    const workflow = workflows["claude-code-review.yml"];
+    assert.equal(workflow.jobs["dependabot-summary"], undefined);
+    const source = readFileSync(new URL("../.github/workflows/claude-code-review.yml", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /REVIEW_SKIP_REASON|Dependabot pull requests are not reviewed/);
+});
+test("Dependabot reviews and approvals allow exactly Dependabot and receive its Anthropic secret", () => {
+    const workflow = workflows["claude-code-review.yml"];
+    const job = workflow.jobs.review;
+    assert.equal(workflow.permissions["pull-requests"], "write");
+    assert.equal(job["continue-on-error"], undefined);
+    for (const key of ["fictional-dependabot-secret", ""]) {
+        const context = claudeContext("1");
+        context.github.event.pull_request.user = { login: "dependabot[bot]" };
+        context.github.event.pull_request.head.repo = { full_name: context.github.repository };
+        context.secrets.ANTHROPIC_API_KEY = key;
+        assert.equal(evaluate(job.if, context), true);
+        const active = job.steps.filter(step => evaluate(step.if ?? true, context));
+        assert.ok(active.some(step => step.name === "Update review summary"));
+        const actions = active.filter(step => step.uses?.startsWith("anthropics/claude-code-action@"));
+        assert.deepEqual(actions.map(step => step.name), ["Claude code review", "Claude approve"]);
+        for (const action of actions) {
+            assert.equal(action.with?.allowed_bots, "dependabot[bot]");
+            assert.equal(action.with?.anthropic_api_key, "${{ secrets.ANTHROPIC_API_KEY }}");
+            assert.equal(renderClaudeInput(action.with.anthropic_api_key, context), key);
+            assert.equal(action["continue-on-error"], undefined, "a missing key must not hide a failed review");
+        }
     }
-    assert.doesNotMatch(JSON.stringify(job), /ANTHROPIC_API_KEY|actions\/checkout/);
-    assert.equal(job.steps[0].with?.script, workflows["claude-code-review.yml"].jobs.review.steps.find(step => step.name === "Update review summary").with?.script, "one script owns wording and comment updates for both jobs");
 });
 function reviewSummaryFixture(options = {}) {
     const summary = workflows["claude-code-review.yml"].jobs.review.steps.find(step => step.name === "Update review summary");
@@ -136,13 +154,12 @@ test("review summary reports explicit verdicts", async (t) => {
         ...["files", "inline"].map(failEndpoint => ({ name: `unavailable ${failEndpoint}`, failEndpoint, expected: skipped })),
         { name: "head already superseded", heads: [oldSha] },
         { name: "head superseded during comment lookup", heads: [sha, oldSha] },
-        { name: "Dependabot", dependabot: true, expected: "Claude review: skipped for aaaaaaa because Dependabot pull requests are not reviewed." },
+        { name: "obsolete Dependabot skip reason cannot override the verdict", dependabot: true, expected: "Claude review: no issues found in aaaaaaa." },
     ];
     for (const scenario of scenarios)
         await t.test(scenario.name, async () => {
             const fixture = reviewSummaryFixture(scenario);
-            const step = scenario.dependabot ? workflows["claude-code-review.yml"].jobs["dependabot-summary"].steps[0] : undefined;
-            assert.equal(await fixture.run(step), scenario.expected);
+            assert.equal(await fixture.run(), scenario.expected);
             assert.equal(fixture.calls.length, scenario.expected ? 1 : 0);
         });
 });
@@ -268,6 +285,7 @@ for (const approval of ["0", "", null, "true", "2"])
         delete inputs.show_full_output;
         assert.deepEqual(inputs, {
             anthropic_api_key: "fictional-api-key",
+            allowed_bots: "dependabot[bot]",
             plugin_marketplaces: "https://github.com/anthropics/claude-code.git",
             plugins: "code-review@claude-code-plugins",
             prompt: `Prepared review prompt\n${missingTestRule}\n`,
