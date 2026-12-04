@@ -5,6 +5,7 @@ import { consoleRefusal } from './live-agent-diagnostics.mjs';
 
 export const consoleOrigin = 'https://app.counterfactlabs.com';
 export const analysisCeilingMicro = 5_000_000;
+const statusReadLimit = 40;
 
 const fixedEndpoints = new Map([
   ['/api/cli/checks', '/api/cli/checks'], ['/api/cli/checks/mode', '/api/cli/checks/mode'],
@@ -29,7 +30,7 @@ export async function startBridge({ key, budget, folder, free = false }) {
   const token = randomBytes(32).toString('hex');
   const failure = new AbortController();
   const pendingRequests = new Set();
-  const state = { attempts: 0, servers: [], results: [], receipts: [], reservations: new Map(), failures: [], refusals: [], findings: [], coverageSupported: false, reservationRequests: 0 };
+  const state = { attempts: 0, servers: [], results: [], statuses: [], statusReads: 0, receipts: [], reservations: new Map(), failures: [], refusals: [], findings: [], findingIds: [], coverageSupported: false, reservationRequests: 0 };
   const fail = message => {
     state.failures.push(message);
     failure.abort(new Error(message));
@@ -81,10 +82,21 @@ export async function startBridge({ key, budget, folder, free = false }) {
         state.proposal = body.proposal;
         reply(200, {}); return;
       }
+      if (request.url === '/status') {
+        const start = state.results[0]?.structuredContent;
+        if (start?.status !== 'running' || typeof start.id !== 'string' || !start.id.trim() ||
+            body.id !== undefined && body.id !== start.id || Object.keys(body).some(key => key !== 'id')) {
+          throw fail('Unexpected analysis status request');
+        }
+        if (state.statusReads >= statusReadLimit) throw fail(`Analysis status read limit exceeded (${statusReadLimit} per case)`);
+        state.statusReads++;
+        reply(200, {}); return;
+      }
       if (request.url === '/event') {
         if (body.kind === 'initialize') state.servers.push(body.result?.serverInfo);
         else if (body.kind === 'analysis') state.results.push(body.result);
-        else if (body.kind === 'tools') state.coverageSupported = body.tools?.some(tool => tool.name === 'analyze_agent' &&
+        else if (body.kind === 'analysis_status') state.statuses.push({ id: body.id ?? state.results[0]?.structuredContent?.id, result: body.result });
+        else if (body.kind === 'tools') state.coverageSupported = body.tools?.some(tool => ['analyze_agent', 'analysis_status'].includes(tool.name) &&
           tool.outputSchema?.properties?.coverage) ?? false;
         else throw fail(body.message === 'Refused unexpected MCP tool' ? body.message : 'MCP server or protocol failed');
         reply(200, {}); return;
@@ -146,6 +158,7 @@ export async function startBridge({ key, budget, folder, free = false }) {
         if (!reservation || receipt.projectId !== body.projectId || receipt.projectId !== reservation.projectId || receipt.checkId !== body.checkId ||
             typeof receipt.analysisId !== 'string' || !Array.isArray(receipt.findingIds) || receipt.findingIds.length !== (body.findings?.length ?? 0)) throw fail('Invalid console upload receipt');
         state.findings.push(...(Array.isArray(body.findings) ? body.findings : []));
+        state.findingIds.push(...receipt.findingIds);
         state.receipts.push({ analysisId: receipt.analysisId, projectId: receipt.projectId,
           priceMicro: reservation.priceMicro, chargedMicro: receipt.settlement === 'charged' ? reservation.priceMicro : undefined });
         state.reservations.delete(body.reservationId);

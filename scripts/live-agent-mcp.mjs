@@ -48,6 +48,8 @@ input.on('line', line => {
       if (message.method === 'tools/call') {
         if (message.params?.name === 'analyze_agent') {
           await event('/begin', message.params.arguments ?? {});
+        } else if (message.params?.name === 'analysis_status') {
+          await event('/status', message.params.arguments ?? {});
         } else if (!['sign_in_status', 'get_balance', 'get_finding', 'waiting_fixes', 'preview_analysis'].includes(message.params?.name)) {
           refusal = 'Refused unexpected MCP tool';
           throw new Error('Unexpected tool');
@@ -71,6 +73,9 @@ createInterface({ input: child.stdout }).on('line', line => {
     if (request?.method === 'tools/list') await event('/event', { kind: 'tools', tools: message.result?.tools });
     if (request?.method === 'tools/call' && request.params?.name === 'analyze_agent') {
       await event('/event', { kind: 'analysis', result: message.result });
+    }
+    if (request?.method === 'tools/call' && request.params?.name === 'analysis_status') {
+      await event('/event', { kind: 'analysis_status', id: request.params.arguments?.id, result: message.result });
     }
     pending.delete(message.id); process.stdout.write(line + '\n');
   }).catch(failure);

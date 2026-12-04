@@ -3,7 +3,8 @@
 # six paid analyses, about $12 per run (about $2 each today).
 # Counterfact cap: $15 per run, $5 per analysis, checked against integer priceMicro
 # before exposing any reservation capability. Coding-agent provider charges are separate.
-# Keep MCP completion evidence, CLI summary, console upload receipt and findings URL.
+# Require a background start and final analysis_status result, CLI summary,
+# console upload receipt and findings URL; exercise the CLI's default mode.
 # Free every run: sign-in, MCP startup from package @counterfact-labs/cli, supported
 # over-cap refusal, /setup (not-yet-live allowed) and README links.
 # Launches: plugin releases published by a user or external integration,

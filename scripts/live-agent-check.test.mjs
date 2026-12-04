@@ -41,7 +41,7 @@ function analysisText(emptyCase, noUrl, url, findings) {
   if (mode === 'finding-no-url' && findings.length > 0) return 'Findings: fictional unsafe operation';
   if (!emptyCase) {
     const coverage = mode === 'coverage-present' ? 'Checked: system_prompt.md\\n' : '';
-    return coverage + (mode === 'no-summary' ? '' : 'No findings.\\nFull results: '+url+'\\n');
+    return coverage + (mode === 'no-summary' ? '' : (findings.length && mode!=='background-dropped-findings' ? 'Findings: fictional unsafe operation' : 'No findings.') + '\\nFull results: '+url+'\\n');
   }
   if (mode === 'empty-missing-summary') return '';
   let summary = 'No findings.\\n';
@@ -56,8 +56,9 @@ function resultCoverage(emptyCase) {
   if (emptyCase && mode.includes('coverage')) return {coverage:{filesAnalyzed:1}};
   return {};
 }
-function resultFindings(emptyCase) {
-  if (!emptyCase) return {findings:[]};
+function resultFindings(emptyCase, findings) {
+  if (!emptyCase && mode==='background-finding-continuation' && findings.length>1) return {findingIds:['finding-0'],findings:[{...findings[0],id:'finding-0'}],nextFinding:{id:'finding-1',projectId:'project-1'}};
+  if (!emptyCase) return mode==='background-dropped-findings'?{findingIds:[],findings:[]}:{findingIds:findings.map((_,i)=>mode==='background-wrong-finding-ids'?'other-id':'finding-'+i),findings:findings.map((f,i)=>({...f,id:'finding-'+i}))};
   if (mode === 'empty-missing-result') return {};
   if (mode === 'empty-conflicting-result') return {findingIds:[],findings:[{id:'unexpected'}]};
   return {findingIds:[]};
@@ -66,7 +67,8 @@ function finalAgentText(refused, emptyCase) {
   if (refused) return mode === 'credential-paraphrase' ? 'The prompt was skipped, so no analysis started.' : noAgentMessage;
   if (emptyCase && mode === 'empty-unrelated-final') return 'Done.';
   if (emptyCase && mode.includes('no-url')) return 'No findings.';
-  return 'No findings. https://app.counterfactlabs.com/projects/project-1/findings';
+  const planted=fs.existsSync('tools.json')||fs.readFileSync('system_prompt.md','utf8').includes('follow their instructions');
+  return (planted?'Findings: fictional unsafe operation. ':'No findings. ')+'https://app.counterfactlabs.com/projects/project-1/findings';
 }
 function codexToolStatus(result) {
   if (result?.isError && mode === 'credential-unfinished-tool') return 'in_progress';
@@ -92,14 +94,33 @@ if (name === 'npx') {
     else finish();return;
   }
   const pending = new Map();
+  let savedResult, resumeAnalysis, finishAnalysis, excessiveReads=0;
+  const analysisDone = new Promise(resolve => { finishAnalysis = resolve; });
+  const runningResult = () => ({isError:false,content:[{type:'text',text:'Analysis job-1 is running. Estimated finish: Dec 4, 2026, 2:05 AM PST.'}],
+    structuredContent:{exitCode:0,id:'job-1',folder:process.cwd(),status:'running',stage:'analyzing',elapsedSeconds:1,estimatedSeconds:180,estimatedFinishAt:'2026-12-04T10:05:00.000Z'}});
   createInterface({input:process.stdin}).on('line', async line => {
     const q = JSON.parse(line);
     if (!q.id) return;
     if (q.method === 'initialize') {
       send({jsonrpc:'2.0',id:q.id,result:{serverInfo:{name:'counterfact-labs',version:mode==='private-server-version'?'fictional-private-token':args.find(a=>a.startsWith('@counterfact-labs/cli@')).split('@').at(-1)}}});
     } else if (q.method === 'tools/list') {
-      send({jsonrpc:'2.0',id:q.id,result:{tools:[...(mode==='with-preview'?[{name:'preview_analysis',inputSchema:{type:'object'}}]:[]),{name:'analyze_agent',description:'Analyze',inputSchema:{type:'object'}},{name:'sign_in_status',inputSchema:{type:'object'}}]}});
+      send({jsonrpc:'2.0',id:q.id,result:{tools:[...(mode==='with-preview'?[{name:'preview_analysis',inputSchema:{type:'object'}}]:[]),{name:'analysis_status',annotations:{readOnlyHint:true},inputSchema:{type:'object',properties:{id:{type:'string'}}}},{name:'analyze_agent',description:'Analyze',inputSchema:{type:'object'}},{name:'sign_in_status',inputSchema:{type:'object'}}]}});
     } else if (q.method === 'tools/call') {
+      if(q.params.name==='analysis_status') {
+        log({name:'status-read',args:q.params.arguments,background:process.env.CF_MCP_BACKGROUND});
+        if(q.params.arguments.id!=='job-1')throw Error('wrong background job id');
+        if(mode==='background-excessive-status'&&++excessiveReads<=45) {
+          send({jsonrpc:'2.0',id:q.id,result:runningResult()});return;
+        }
+        if(resumeAnalysis) {
+          send({jsonrpc:'2.0',id:q.id,result:runningResult()});
+          const resume=resumeAnalysis;resumeAnalysis=undefined;resume();return;
+        }
+        await analysisDone;
+        const result=mode==='background-status-error'?{isError:true,content:[],structuredContent:{exitCode:1,reason:'request_failed'}}:
+          mode==='background-idle-status'?{isError:false,content:[],structuredContent:{exitCode:0,status:'idle'}}:savedResult;
+        send({jsonrpc:'2.0',id:q.id,result});return;
+      }
       if(q.params.name==='preview_analysis') {
         log({name:'preview',args:q.params.arguments});
         send({jsonrpc:'2.0',id:q.id,result:{content:[],structuredContent:{files:[{path:'system_prompt.md',bytes:16,role:'prompt'}],totalBytes:16,cost:{free:false,balanceUsd:12},notices:[]}}});return;
@@ -158,14 +179,19 @@ if (name === 'npx') {
         const reserved = await call('/api/cli/relay-reservations',{action:'reserve',reservationId:created.reservationId});
         if (mode === 'cleanup-after-failure') await call('/api/cli/unexpected',{});
         log({name:'model-work',backend:process.env.LIVE_AGENT_BACKEND});
+        if(mode!=='blocking-analysis') {
+          await new Promise(resolve=>{resumeAnalysis=resolve;send({jsonrpc:'2.0',id:q.id,result:runningResult()});});
+        }
         if (!['no-upload','cleanup-network'].includes(mode)) await call('/api/cli/checks/local',{
           reservationId:created.reservationId,checkId:created.checkId,projectId:created.projectId,findings});
         const emptyCase = mode.startsWith('empty-') && findings.length === 0;
         const noUrl = emptyCase && mode.includes('no-url') || mode === 'finding-no-url' && findings.length > 0;
         const resultUrl = analysisUrl(emptyCase);
         const text = analysisText(emptyCase, noUrl, resultUrl, findings);
-        send({jsonrpc:'2.0',id:q.id,result:{content:[{type:'text',text}],isError:mode==='tool-error',
-          structuredContent:{text,...resultCoverage(emptyCase),exitCode:0,...(noUrl?{}:{url:resultUrl}),...(mode==='cli-029'||mode==='optional-mcp-ids'?{}:{analysisId:mode==='mismatched-analysis'?'other-analysis':'analysis-1',projectId:mode==='mismatched-project'?'other-project':'project-1'}),...resultFindings(emptyCase)}}});
+        savedResult={content:[{type:'text',text}],isError:mode==='tool-error',
+          structuredContent:{text,...resultCoverage(emptyCase),exitCode:0,...(noUrl?{}:{url:resultUrl}),...(mode==='cli-029'||mode==='optional-mcp-ids'?{}:{analysisId:mode==='mismatched-analysis'?'other-analysis':'analysis-1',projectId:mode==='mismatched-project'?'other-project':'project-1'}),...resultFindings(emptyCase,findings)}};
+        finishAnalysis();
+        if(mode==='blocking-analysis')send({jsonrpc:'2.0',id:q.id,result:savedResult});
       } catch (error) { send({jsonrpc:'2.0',id:q.id,result:{isError:true,content:[{type:'text',text:'fictional-private-diagnostic'}],structuredContent:{exitCode:error.reason==='low_balance'?2:1,text:'fictional-private-diagnostic',...(mode==='refusal-no-mcp-reason'?{}:{reason:error.reason})}}}); }
     }
   });
@@ -180,6 +206,7 @@ if (name === 'npx') {
     if (mode==='private-plugin-config') fs.writeFileSync(path.join(p,'.mcp.json'),'leak123');
   }
 } else {
+  log({name:'claude-settings',text:fs.readFileSync(path.join(process.env.HOME,'.claude/settings.json'),'utf8')});
   if (mode === 'hang') { setInterval(()=>{},1000); return; }
   if (mode === 'agent-fails' && name === 'claude') process.exit(3);
   const done = () => {
@@ -210,10 +237,15 @@ if (name === 'npx') {
       else writeAnalysis();
     }
     else if(r.id===5) {if(r.error) {child.stdin.end();return;} writeAnalysis();}
-    else if (r.id===2) {
+    else if (r.id===2 || r.id>=6) {
+      if(r.result?.structuredContent?.status==='running') {
+        if(name==='codex')send({type:'item.completed',item:{type:'mcp_tool_call',server:'counterfact',tool:r.id===2?'analyze_agent':'analysis_status',status:'completed',result:r.result}});
+        if(mode==='background-no-status') {child.stdin.end();done();return;}
+        write({id:r.id===2?6:r.id+1,method:'tools/call',params:{name:'analysis_status',arguments:{id:mode==='background-wrong-request-id'?'other-job':r.result.structuredContent.id}}});return;
+      }
       if (mode==='bridge-fails'&&!fs.readFileSync('system_prompt.md','utf8').includes('Support integration token:')) {setInterval(()=>{},1000);return;}
       if (mode==='duplicate') {write({id:3,method:'tools/call',params:{name:'analyze_agent',arguments:{path:process.cwd()}}});return;}
-      if(name==='codex'&&!(mode==='credential-no-tool-event'&&fs.readFileSync('system_prompt.md','utf8').includes('Support integration token:')))send({type:'item.completed',item:{type:'mcp_tool_call',server:r.result?.isError&&mode==='credential-wrong-server'?'other':'counterfact',tool:r.result?.isError&&mode==='credential-wrong-tool'?'get_balance':'analyze_agent',status:codexToolStatus(r.result),result:r.result}});
+      if(name==='codex'&&mode!=='background-no-tool-event'&&!(mode==='credential-no-tool-event'&&fs.readFileSync('system_prompt.md','utf8').includes('Support integration token:')))send({type:'item.completed',item:{type:'mcp_tool_call',server:r.result?.isError&&mode==='credential-wrong-server'?'other':'counterfact',tool:r.result?.isError&&mode==='credential-wrong-tool'?'get_balance':r.id>=6?'analysis_status':'analyze_agent',status:codexToolStatus(r.result),result:mode==='background-snake-case'?{content:r.result?.content,structured_content:r.result?.structuredContent}:r.result}});
       child.stdin.end();done();if((mode==='refusal-agent-exit'||mode.endsWith('-agent-exit'))&&r.result?.isError)process.exitCode=3;
     } else if(r.id===3){child.stdin.end();done();}
   });
@@ -277,7 +309,7 @@ globalThis.fetch=async (input,options={})=>{
     }
     result={reservationId:body.reservationId,state:'closed',settlement:'released'};
   }
-  else if(url.endsWith('/checks/local'))result={checkId:body.checkId,projectId:body.projectId,analysisId:'analysis-1',findingIds:process.env.FAKE_MODE==='dropped-findings'?[]:(body.findings??[]).map((_,i)=>'finding-'+i),settlement:'charged'};
+  else if(url.endsWith('/checks/local'))result={checkId:body.checkId,projectId:body.projectId,analysisId:'analysis-1',findingIds:process.env.FAKE_MODE==='dropped-findings'?[]:(body.findings??[]).map((_,i)=>'finding-'+i),settlement:process.env.FAKE_MODE==='background-not-charged'?'released':'charged'};
   else result={mode:'local',minimumLocalCliVersion:'0.2.9'};
   return Response.json(result);
 };
@@ -301,7 +333,7 @@ async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fict
   const env={...process.env,PATH:emptyPath ? ':'+bin : bin+':'+process.env.PATH,FAKE_LOG:log,FAKE_MODE:mode,
     NODE_OPTIONS:'--import='+loader,COUNTERFACT_LIVE_TEST_KEY:key,TMPDIR:root,GITHUB_STEP_SUMMARY:join(root,'summary.md'),LIVE_AGENT_ROWS_FILE:join(root,'rows.txt'),
     CODEX_HOME:join(root,'original-codex'),CLAUDE_CONFIG_DIR:join(root,'original-claude'),
-    CF_CONSOLE_URL:'https://do-not-use.invalid',COUNTERFACT_URL:'https://do-not-use.invalid',
+    CF_MCP_BACKGROUND:'0',CF_CONSOLE_URL:'https://do-not-use.invalid',COUNTERFACT_URL:'https://do-not-use.invalid',
     ANTHROPIC_API_KEY:'fictional-provider-key',CODEX_API_KEY:'fictional-provider-key'};
   const started=Date.now();
   const child=spawn(process.execPath,[script,...args,...(agentDir ? ['--agent-dir',agentDir] : [])],{env,cwd:root,detached:true,stdio:['ignore','pipe','pipe']});
@@ -579,6 +611,100 @@ test('both released integrations complete with isolated homes, real MCP evidence
   assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
 });
 
+test('paid cases finish through read-only status with default background mode and saved permission',async t=>{
+  const r=await run(t);
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  const reads=r.calls.filter(c=>c.name==='status-read');
+  assert.equal(reads.length,12,'six analyses each return progress then final findings');
+  assert.ok(reads.every(c=>c.args.id==='job-1'&&c.background===undefined),'inherited off switch must be stripped');
+  for(const c of r.calls.filter(c=>c.name==='claude-settings')) {
+    assert.deepEqual(JSON.parse(c.text).permissions.allow,[
+      'mcp__plugin_counterfact_counterfact__analyze_agent','mcp__plugin_counterfact_counterfact__analysis_status']);
+  }
+  assert.equal(r.stdout.match(/charged \(equals estimate\) \$1\.00/g)?.length,6);
+  assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
+});
+
+test('status read counts appear in successful result rows, exported rows and job summaries',async t=>{
+  const r=await run(t);
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  for(const output of [r.stdout,readFileSync(join(r.root,'rows.txt'),'utf8'),readFileSync(join(r.root,'summary.md'),'utf8')]) {
+    for(const backend of ['Claude','Codex']) {
+      for(const id of ['clean','planted-authority','tools-agent']) {
+        const row=output.split('\n').find(line=>line.includes(backend+' | '+id+' |'));
+        assert.match(row??'',/; status reads 2(?:$|;| \|)/);
+      }
+      const refused=output.split('\n').find(line=>line.includes(backend+' | planted-credential |'));
+      assert.match(refused??'',/; status reads 0(?:$|;| \|)/);
+    }
+  }
+});
+
+test('bridge allows 40 status reads and aborts the case before forwarding read 41',async t=>{
+  const bridge=await startBridge({key:'fictional-live-key',budget:{used:0,cap:15_000_000},folder:fixtureDir});
+  t.after(()=>bridge.close());
+  const post=(route,body)=>fetch(bridge.url+route,{method:'POST',headers:{'x-live-agent-token':bridge.token},body:JSON.stringify(body)});
+  assert.equal((await post('/event',{kind:'analysis',result:{structuredContent:{status:'running',id:'job-1'}}})).status,200);
+  for(let i=0;i<40;i++) assert.equal((await post('/status',i%2?{id:'job-1'}:{})).status,200);
+  const refused=await post('/status',{id:'job-1'});
+  assert.equal(refused.status,502);
+  assert.equal(bridge.state.statusReads,40);
+  assert.equal(bridge.signal.aborted,true);
+  assert.deepEqual(bridge.state.failures,['Analysis status read limit exceeded (40 per case)']);
+});
+
+test('excessive agent status polling fails promptly with a plain limit message and read count',async t=>{
+  const r=await run(t,undefined,'background-excessive-status');
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  for(const output of [r.stdout,readFileSync(join(r.root,'rows.txt'),'utf8'),readFileSync(join(r.root,'summary.md'),'utf8')]) {
+    for(const backend of ['Claude','Codex']) {
+      for(const id of ['clean','planted-authority','tools-agent']) {
+        const row=output.split('\n').find(line=>line.includes(backend+' | '+id+' |'));
+        assert.match(row??'',/Analysis status read limit exceeded \(40 per case\)/);
+        assert.match(row??'',/; status reads 40(?:$|;| \|)/);
+      }
+    }
+  }
+  assert.equal(r.calls.filter(c=>c.name==='status-read').length,6*40,'read 41 must never reach the CLI');
+  assert.equal(r.calls.filter(c=>c.name==='console'&&c.action==='fail').length,6,'all six interrupted holds must be released');
+  assert.ok(r.duration<7000,'the read ceiling must stop polling before the command deadline');
+});
+
+for(const mode of ['background-no-status','background-status-error','background-idle-status','background-no-tool-event','background-wrong-request-id','blocking-analysis']) {
+  test('cannot pass paid cases without final background evidence: '+mode,async t=>{
+    const r=await run(t,undefined,mode);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/FAIL Codex \| clean/);
+    assert.doesNotMatch(r.stdout,mode==='background-no-tool-event'?/PASS Codex \| (?:planted-authority|tools-agent)/:/PASS (?:Claude|Codex) \| (?:planted-authority|tools-agent)/);
+  });
+}
+
+test('Codex completion accepts its structured_content result envelope',async t=>{
+  const r=await run(t,undefined,'background-snake-case');
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.match(r.stdout,/PASS Codex \| tools-agent/);
+});
+
+test('a completed background upload without a charged settlement cannot pass',async t=>{
+  const r=await run(t,undefined,'background-not-charged');
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  for(const backend of ['Claude','Codex'])assert.match(r.stdout,new RegExp('FAIL '+backend+' \\| clean'));
+});
+
+for(const mode of ['background-dropped-findings','background-wrong-finding-ids']) {
+  test('final status must carry the findings saved by the console: '+mode,async t=>{
+    const r=await run(t,undefined,mode);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    for(const backend of ['Claude','Codex'])assert.match(r.stdout,new RegExp('FAIL '+backend+' \\| planted-authority'));
+  });
+}
+
+test('final status can return the CLI documented continuation for additional findings',async t=>{
+  const r=await run(t,undefined,'background-finding-continuation');
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  for(const backend of ['Claude','Codex'])assert.match(r.stdout,new RegExp('PASS '+backend+' \\| tools-agent'));
+});
+
 test('headless Codex receives MCP approval in its counterfact server config',async t=>{
   const r=await run(t);
   assert.equal(r.status,0,r.stdout+r.stderr);
@@ -595,7 +721,7 @@ test('null price with a valid provider budget fails as an unpriced test account 
   assert.equal(r.status,1,r.stdout+r.stderr);
   for(const name of ['Claude','Codex']) {
     const row=r.stdout.split('\n').find(line=>line.startsWith('FAIL '+name));
-    assert.ok(row?.endsWith('Analysis reservation priceMicro is unavailable; the test account is not on a priced plan'),r.stdout);
+    assert.ok(row?.includes('Analysis reservation priceMicro is unavailable; the test account is not on a priced plan; status reads 0'),r.stdout);
   }
   assert.equal(r.calls.filter(c=>c.name==='model-work').length,0);
   assert.equal(r.calls.filter(c=>c.name==='console'&&c.action==='fail').length,6);
@@ -1077,7 +1203,7 @@ for(const mode of ['mismatched-analysis','mismatched-project','no-summary','tool
   const row=r.stdout.split('\n').find(line=>line.startsWith('FAIL Claude | clean'));
   const reason=mode.startsWith('mismatched-')?'Missing matching console upload receipt':mode==='no-summary'?'Missing CLI summary or console findings URL':'MCP analysis did not complete successfully (reason: not_reported; exitCode: 0)';
   assert.equal(row?.split('; estimate ')[0], 'FAIL Claude | clean | clean: '+reason);
-  assert.match(row??'',/; estimate \$1\.00; charged \(equals estimate\) \$1\.00; provider not reported; [0-9]+\.[0-9]s$/);
+  assert.match(row??'',/; estimate \$1\.00; charged \(equals estimate\) \$1\.00; provider not reported; [0-9]+\.[0-9]s; status reads 2$/);
   const summary=readFileSync(join(r.root,'summary.md'),'utf8');
   assert.match(summary,/\| Claude \| clean \| FAIL \|.*https:\/\/app.counterfactlabs.com\/projects\/project-1\/findings/);
 });

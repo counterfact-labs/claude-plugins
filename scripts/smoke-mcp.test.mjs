@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,7 +52,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       send(request.id, { tools: [{ name: 'get_finding', inputSchema: { type: 'object' } }], nextCursor: 'page2' });
     } else {
       assert.equal(request.params.cursor, 'page2');
-      send(request.id, { tools: [{ name: 'analyze_agent', inputSchema: { type: 'object' } }] });
+      send(request.id, { tools: [{ name: 'analyze_agent', inputSchema: { type: 'object' } }, { name: 'analysis_status', inputSchema: { type: 'object' } }] });
     }
   } else {
     // In particular, no tool may be called by this smoke test.
@@ -82,6 +82,25 @@ test('starts the exact npm pin and completes initialize and paginated tools/list
   const result = run(t);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /1\.2\.3.*2 required tools/);
+});
+
+test('background permission rules in the real skill name tools through either server prefix', t => {
+  const step = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8').split('\n3. ')[1].split('\n4. ')[0];
+  const result = run(t, 'ok', 'Use `get_finding`.\n' + step);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /3 required tools/);
+});
+
+test('server-wide permission rules alone do not name any required tool', t => {
+  const result = run(t, 'ok', 'Allow `mcp__plugin_counterfact_counterfact`, `mcp__plugin_counterfact_counterfact__*`, `mcp__counterfact`, or `mcp__counterfact__*`.');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /No required tool names found in skills/);
+});
+
+test('the alternate server prefix cannot hide a missing required tool', t => {
+  const result = run(t, 'ok', 'Use `mcp__counterfact__new_tool`.');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Missing required MCP tools: new_tool\./);
 });
 
 test('uses the version checker npx default when the server command is omitted', (t) => {

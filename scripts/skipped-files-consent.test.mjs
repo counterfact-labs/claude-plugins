@@ -2,6 +2,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+test('README background permissions and session guidance use the approved wording', () => {
+  const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const step = text.split('\n3. ')[1]?.split('\n4. ')[0] ?? '';
+  assert.match(step, /add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status`/);
+  assert.match(step, /The status tool is read-only\./);
+  assert.match(text, /Claude tells you the estimated finish time and keeps working on your other requests while the analysis runs\./);
+  assert.match(text, /It checks progress when you ask and after the estimated time\./);
+  assert.match(text, /Analyses run in the background in your current Claude Code session\./);
+  assert.match(text, /Closing the session stops an unfinished analysis, which may still be charged\./);
+  assert.match(text, /If it stops, ask Claude to run it again when you're ready\./);
+  assert.doesNotMatch(text, /and allows up to 15 minutes per tool call/);
+});
+
 test('README leaves skipped-files charges to the console top-up screen', () => {
   const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /skipped-files plan|charged separately/);
