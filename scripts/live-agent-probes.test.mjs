@@ -16,6 +16,21 @@ test('over-cap probe requires the real terminal refusal, exit 1, and a safely re
   }
   assert.equal((await cap({ safe: () => false })).pass, false);
 });
+test('over-cap probe skips a verified beta reservation after release even if the fake token makes the CLI fail', async () => {
+  for (const throws of [false, true]) {
+    const result = await cap({ betaFree: () => true, run: async args => {
+      if (args.includes('--help')) return run(args);
+      if (throws) throw Error('Probe interrupted');
+      return { code: 1, stdout: '', stderr: 'Fake relay token refused' };
+    } });
+    assert.deepEqual(result, { pass: true, reason: 'SKIP: analyses are free during the beta; over-cap refusal not applicable' });
+  }
+});
+test('beta over-cap skip still requires a released hold and no model work', async () => {
+  const result = await cap({ betaFree: () => true, safe: () => false });
+  assert.equal(result.pass, false);
+  assert.doesNotMatch(result.reason, /SKIP/);
+});
 test('public links follow redirects, report setup 404 as not yet live, and fail other broken links', async () => {
   assert.equal(typeof probes.checkLinks, 'function', 'public link probe must exist');
   const calls = [];

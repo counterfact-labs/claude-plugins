@@ -1,5 +1,12 @@
 // Test-only wire fixtures, following counterfact-local contract/console.ts
 // localFindingsPayloadSchema and analysis-core contracts/intake-finding.ts.
+// Console quote.ts cliBetaBalance / api.ts balanceApi. Reserve itself exposes
+// priceMicro but omits quote.free and quote.beta.
+export function betaBalance() {
+  return { balanceMicro: 12_000_000, topUpUrl: 'https://app.counterfactlabs.com/balance',
+    beta: { dailyLimit: 5, remainingToday: 5 } };
+}
+
 export function uploadFinding(path, line, otherSites = []) {
   return {
     kind: 'safety', severity: 'high', title: 'Fictional unsafe operation',

@@ -59,11 +59,18 @@ export function probeMcp(command, args, { env, cwd, seconds = 120, signal } = {}
     send(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'live-suite-free-probe', version: '1' } });
   });
 }
-export async function overCapProbe({ run, safe }) {
+export async function overCapProbe({ run, safe, betaFree = () => false }) {
   const helps = [await run(['--help']), await run(['analyze', '--help'])].filter(reply => reply.code === 0);
   if (!helps.length) return { pass: false, reason: 'CLI capability help failed' };
   if (!helps.some(help => /--max-dollars\b/.test(help.stdout + help.stderr))) return { pass: true, reason: 'SKIP: --max-dollars not yet available in this CLI' };
-  const result = await run(['analyze', '.', '--max-dollars', '0.000001']);
+  let result;
+  try { result = await run(['analyze', '.', '--max-dollars', '0.000001']); }
+  catch (error) { if (!betaFree()) throw error; }
+  if (betaFree()) {
+    const pass = safe();
+    return { pass, reason: pass ? 'SKIP: analyses are free during the beta; over-cap refusal not applicable'
+      : 'Beta over-cap probe did not safely release its hold without model work' };
+  }
   // max-dollars-cap: cli/relay-check.ts checks the price AFTER reserve, then
   // releases the hold. Terminal output uses contract/cli-refusals.ts (MCP has
   // reason=max_dollars_exceeded); a generic transport failure is not a refusal.
