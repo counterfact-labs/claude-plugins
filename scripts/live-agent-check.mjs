@@ -64,13 +64,14 @@ function commands(backend) {
 }
 function preview(config) {
   console.log('Live agent release analysis preview. No network calls or executables.');
-  console.log(`Total Counterfact analysis estimate cap: $${(config.cap / 1e6).toFixed(2)}. Per-analysis ceiling $${(analysisCeilingMicro / 1e6).toFixed(2)}; up to six analyses. run requires --confirm-paid and COUNTERFACT_LIVE_TEST_KEY.`);
+  console.log(`Total Counterfact analysis estimate cap: $${(config.cap / 1e6).toFixed(2)} when priced. Per-analysis ceiling $${(analysisCeilingMicro / 1e6).toFixed(2)}; up to six analyses. Console-confirmed beta analyses are free. run requires --confirm-paid and COUNTERFACT_LIVE_TEST_KEY.`);
   console.log(`Copy ${config.agentDir} separately for Claude and Codex under a private temporary directory (clean case; the other cases use their dedicated fixtures).`);
   console.log('Each gets fresh HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, XDG directories, and npm cache; use provider credentials from environment only.');
   console.log('Install an npx stdio adapter ahead of PATH. It launches the published MCP server, captures actual protocol replies, and permits one analysis per agent per case.');
   console.log('Codex config: npx -y @counterfact-labs/cli@latest mcp; startup_timeout_sec=120; tool_timeout_sec=900; approval_policy=never; default_tools_approval_mode=approve.');
   console.log('The CLI credential read is served in memory. A loopback transport adds the test key only to production console HTTPS requests.');
   console.log('Withhold each reservation capability until its priceMicro is a nonnegative safe integer and the combined price fits the cap; otherwise release the hold before model work.');
+  console.log('A zero price also requires explicit console beta metadata; missing or invalid prices never count as free. Beta uploads must settle as charged with a zero amount.');
   console.log('A temporary balance hold may occur before the price is available. Coding-agent provider costs are separate and are not bounded by this Counterfact cap.');
   for (const backend of ['claude', 'codex']) {
     console.log(`\n${backend}: cwd=<temporary>/${backend}/agent; HOME=<temporary>/${backend}/home`);
@@ -79,8 +80,8 @@ function preview(config) {
   console.log(`\nPer-command deadline: ${config.seconds}s; terminate process groups and remove temporary files on exit or interruption.`);
   console.log('Require MCP initialization, a background analyze_agent start, a completed analysis_status result, CLI summary, an actual console upload receipt, and the matching URL in the final coding-agent response.');
   console.log('Cases in BOTH agents: clean (completion and supported coverage), planted-authority (system_prompt.md:6), planted-credential (credential filtering before reservation), tools-agent (tools.json:5 required; tools.ts:3 informational).');
-  console.log('Free probes every run: sign-in status, installed MCP startup inside package @counterfact-labs/cli, supported over-cap refusal, /setup and README links.');
-  console.log('Print one-screen PASS/FAIL rows with duration, estimated/charged Counterfact amount, and provider cost if reported; fail the process if either agent fails.');
+  console.log('Free probes every run: sign-in status, installed MCP startup inside package @counterfact-labs/cli, supported over-cap refusal (skip after release during beta), /setup and README links.');
+  console.log('Print one-screen PASS/FAIL rows with duration, estimated/charged Counterfact amount or free (beta), and provider cost if reported; fail the process if either agent fails.');
 }
 function executable(name) {
   for (const directory of (process.env.PATH ?? '').split(delimiter)) {
@@ -208,7 +209,11 @@ function validateEvidence(state, caseId) {
       structured.projectId !== undefined && receipt.projectId !== structured.projectId) {
     throw Error('Missing matching console upload receipt');
   }
-  if (receipt.chargedMicro !== receipt.priceMicro) throw Error('Missing charged settlement matching the estimate');
+  if (receipt.betaFree) {
+    if (receipt.priceMicro !== 0 || receipt.chargedMicro !== 0 || receipt.settlement !== 'charged') {
+      throw Error('Missing beta-free settlement (expected charged with priceMicro 0 and nothing charged)');
+    }
+  } else if (receipt.chargedMicro !== receipt.priceMicro) throw Error('Missing charged settlement matching the estimate');
   const url = `${consoleOrigin}/projects/${receipt.projectId}/findings`;
   // A verified empty upload plus an explicit empty MCP result is completion.
   // CLI 0.2.9 prints only the link; newer CLIs also describe the files read.
@@ -310,9 +315,11 @@ async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows
       const preload = fileURLToPath(new URL('./live-agent-preload.mjs', import.meta.url));
       const result = await overCapProbe({
         run: args => capture(realNpx, [...launch.args.slice(0, -1), ...args], {
-          env: { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --import=${preload}` }, cwd: folder, signal: cancellation.signal,
+          env: { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --import=${preload}` }, cwd: folder,
+          signal: AbortSignal.any([cancellation.signal, bridge.signal, bridge.probeSignal]),
         }), safe: () => !bridge.state.failures.length && !bridge.state.reservations.size &&
           bridge.state.reservationRequests <= 1 && !bridge.state.receipts.length,
+        betaFree: () => bridge.state.betaFree === true,
       });
       add('over-cap refusal', result);
     } catch { add('over-cap refusal', { pass: false, reason: 'Over-cap probe failed' }); }
@@ -332,7 +339,7 @@ function report(rows, config, key) {
   // Escape Markdown table text only; this is not an HTML sanitizer.
   // nosemgrep: javascript.audit.detect-replaceall-sanitization.detect-replaceall-sanitization
   const cell = value => clean(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;');
-  console.log(`Live agent integration suite | total Counterfact cap $${(config.cap / 1e6).toFixed(2)} | per analysis $${(analysisCeilingMicro / 1e6).toFixed(2)}`);
+  console.log(`Live agent integration suite | total Counterfact cap $${(config.cap / 1e6).toFixed(2)} | per analysis $${(analysisCeilingMicro / 1e6).toFixed(2)} when priced; beta analyses $0`);
   const table = ['| Agent | Case | Result | Reason |', '| --- | --- | --- | --- |'];
   const lines = [];
   for (const row of rows) {
@@ -340,7 +347,8 @@ function report(rows, config, key) {
     let detail = clean(row.reason);
     if (row.priceMicro !== undefined) {
       const charged = row.chargedMicro === undefined ? 'charged not reported' : `charged (equals estimate) $${(row.chargedMicro / 1e6).toFixed(2)}`;
-      detail += `; estimate $${(row.priceMicro / 1e6).toFixed(2)}; ${charged}; provider ${row.provider}; ${row.duration}s`;
+      const amount = row.betaFree ? 'free (beta)' : `estimate $${(row.priceMicro / 1e6).toFixed(2)}; ${charged}`;
+      detail += `; ${amount}; provider ${row.provider}; ${row.duration}s`;
     }
     if (row.statusReads !== undefined) detail += `; status reads ${row.statusReads}`;
     const line = `${row.pass ? 'PASS' : 'FAIL'} ${name} | ${row.case} | ${detail}`;
@@ -402,7 +410,7 @@ async function main() {
         } catch (error) { row = { ...row, pass: false, reason: error.message.startsWith(spec.id + ':') ? error.message : `${spec.id}: ${error.message}` }; }
         finally {
           await bridge?.close();
-          // A later MCP/agent/assertion failure cannot erase a verified paid save.
+          // A later MCP/agent/assertion failure cannot erase a verified save.
           if (bridge?.state.receipts.length === 1) {
             const saved = bridge.state.receipts[0];
             row = { ...saved, url: `${consoleOrigin}/projects/${saved.projectId}/findings`, provider: 'not reported', ...row };

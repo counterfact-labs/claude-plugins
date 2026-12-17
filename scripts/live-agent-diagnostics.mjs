@@ -2,6 +2,7 @@
 // CLI 0.3.2 and origin/main. Syntax alone is unsafe: a token can be an identifier.
 // Unknown future codes stay unavailable until reviewed; never fall back to text.
 const reasons = new Set([
+  'beta_daily_limit', 'beta_capacity_used',
   'folder_too_large', 'low_balance', 'local_checks_paused', 'cli_update_required',
   'release_unavailable', 'plan_over_limit', 'invalid_plan', 'invalid_body',
   'body_too_large', 'free_cap_reached', 'org_spend_limit', 'not_reserved',
@@ -26,7 +27,9 @@ const reasonCode = value => reasons.has(value) ? value : 'not_reported';
 const kinds = new Set(['choose_agent', 'no_agent', 'choose_scope']);
 const explanation = code => code === 'release_unavailable'
   ? '; Production release refuses this CLI/plugin (release_unavailable)'
-  : code === 'low_balance' ? '; Live-test account balance is too low; top it up' : '';
+  : code === 'low_balance' ? '; Live-test account balance is too low; top it up'
+  : code === 'beta_daily_limit' ? '; Beta daily limit reached for the live-check account'
+  : code === 'beta_capacity_used' ? '; Beta capacity used up; analyses resume at midnight Pacific' : '';
 
 export function mcpFailureMessage(structured) {
   const exitCode = Number.isSafeInteger(structured?.exitCode) ? structured.exitCode : 'not_reported';

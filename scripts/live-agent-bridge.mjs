@@ -6,6 +6,8 @@ import { consoleRefusal } from './live-agent-diagnostics.mjs';
 export const consoleOrigin = 'https://app.counterfactlabs.com';
 export const analysisCeilingMicro = 5_000_000;
 const statusReadLimit = 40;
+const validBeta = beta => beta && Number.isSafeInteger(beta.dailyLimit) && beta.dailyLimit >= 0 &&
+  Number.isSafeInteger(beta.remainingToday) && beta.remainingToday >= 0 && beta.remainingToday <= beta.dailyLimit;
 
 const fixedEndpoints = new Map([
   ['/api/cli/checks', '/api/cli/checks'], ['/api/cli/checks/mode', '/api/cli/checks/mode'],
@@ -29,6 +31,7 @@ export function consoleUrl(path) {
 export async function startBridge({ key, budget, folder, free = false }) {
   const token = randomBytes(32).toString('hex');
   const failure = new AbortController();
+  const probeStop = new AbortController();
   const pendingRequests = new Set();
   const state = { attempts: 0, servers: [], results: [], statuses: [], statusReads: 0, receipts: [], reservations: new Map(), failures: [], refusals: [], findings: [], findingIds: [], coverageSupported: false, reservationRequests: 0 };
   const fail = message => {
@@ -121,13 +124,29 @@ export async function startBridge({ key, budget, folder, free = false }) {
       const result = await upstream(path, request.method, text, headers, body.action);
       if (path === '/api/cli/relay-reservations' && body.action === 'reserve' && result.status < 300) {
         const { priceMicro, reservationId } = result.value;
-        // The test account must use the priced path. Withhold its relay
-        // capability until the customer price fits the shared run cap.
-        const invalidField = result.value.state !== 'reserved' ? 'state'
+        // Withhold the relay capability until the customer price and mode are
+        // verified. A zero alone never proves beta eligibility.
+        let invalidField = result.value.state !== 'reserved' ? 'state'
           : result.value.settlement !== 'held' ? 'settlement'
           : typeof reservationId !== 'string' || reservationId !== body.reservationId ? 'reservationId'
           : !Number.isSafeInteger(priceMicro) || priceMicro < 0 ? 'priceMicro'
           : undefined;
+        let betaFree = false;
+        if (!invalidField && (priceMicro === 0 || result.value.free !== undefined && result.value.free !== false || result.value.beta !== undefined)) {
+          if (result.value.free !== undefined || result.value.beta !== undefined) {
+            betaFree = priceMicro === 0 && result.value.free === true && Boolean(validBeta(result.value.beta));
+          } else {
+            // Console relay-reservations.ts response() omits quote.free/beta.
+            // balanceApi exposes the same Personal beta eligibility via
+            // quote.ts cliBetaBalance. Read it for this zero-price reservation,
+            // never infer beta from a provider budget or a cached account mode.
+            try {
+              const balance = await upstream('/api/cli/balance', 'GET');
+              betaFree = balance.status < 300 && Boolean(validBeta(balance.value.beta));
+            } catch { /* Invalid/unavailable metadata fails closed after release. */ }
+          }
+          if (!betaFree) invalidField = 'beta';
+        }
         if (invalidField || !free && (budget.used + priceMicro > budget.cap || priceMicro > analysisCeilingMicro)) {
           // Recording a failure stops the agent and starts bridge cleanup.
           // Finish releasing its hold before that cleanup can write the report.
@@ -138,16 +157,25 @@ export async function startBridge({ key, budget, folder, free = false }) {
           reply(403, { code: 'not_allowed', error: state.failures[0] }); return;
         }
         if (!free) budget.used += priceMicro;
-        state.reservations.set(reservationId, { priceMicro, projectId: result.value.projectId });
+        state.reservations.set(reservationId, { priceMicro, projectId: result.value.projectId, betaFree });
+        state.betaFree = betaFree;
         if (free) {
           // The CLI needs the reserved price to enforce --max-dollars. Expose
           // that price, never the real relay capability: even a broken CLI
           // cannot start paid model work. It must release, or close() does.
-          reply(result.status, { ...result.value, reservationToken: 'live-agent-free-probe-no-relay-access' }); return;
+          // A zero beta price cannot exceed --max-dollars. Release ourselves
+          // and stop the probe instead of waiting for its fake token to fail.
+          if (betaFree) await release(reservationId);
+          reply(result.status, { ...result.value, reservationToken: 'live-agent-free-probe-no-relay-access' });
+          if (betaFree) probeStop.abort();
+          return;
         }
       }
       if (free && path === '/api/cli/relay-reservations' && body.action === 'fail') {
-        if (result.status >= 300 || !['released', 'unheld'].includes(result.value.settlement)) throw fail('Could not release free probe reservation hold');
+        // In beta mode the bridge already released this hold; a late CLI
+        // release of the same reservation proves nothing more.
+        const releasedByBridge = state.betaFree && !state.reservations.has(body.reservationId);
+        if (!releasedByBridge && (result.status >= 300 || !['released', 'unheld'].includes(result.value.settlement))) throw fail('Could not release free probe reservation hold');
         state.reservations.delete(body.reservationId);
       }
       if (path === '/api/cli/checks/local' && result.status < 300) {
@@ -160,7 +188,10 @@ export async function startBridge({ key, budget, folder, free = false }) {
         state.findings.push(...(Array.isArray(body.findings) ? body.findings : []));
         state.findingIds.push(...receipt.findingIds);
         state.receipts.push({ analysisId: receipt.analysisId, projectId: receipt.projectId,
-          priceMicro: reservation.priceMicro, chargedMicro: receipt.settlement === 'charged' ? reservation.priceMicro : undefined });
+          priceMicro: reservation.priceMicro, chargedMicro: receipt.settlement === 'charged' ? reservation.priceMicro : undefined,
+          // Console uses "charged" for a consumed free run too; store.ts
+          // settleCheckBilling skips monetary charges when billing.free.
+          ...(reservation.betaFree ? { betaFree: true, settlement: receipt.settlement } : {}) });
         state.reservations.delete(body.reservationId);
       }
       response.writeHead(result.status, { 'content-type': 'application/json' }); response.end(result.text);
@@ -179,7 +210,7 @@ export async function startBridge({ key, budget, folder, free = false }) {
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
-    state, signal: failure.signal, url: `http://127.0.0.1:${server.address().port}`, token,
+    state, signal: failure.signal, probeSignal: probeStop.signal, url: `http://127.0.0.1:${server.address().port}`, token,
     async close() {
       // Stop new requests, then drain existing ones: a late reserve response
       // may still need to release a hold before the report reads failures.

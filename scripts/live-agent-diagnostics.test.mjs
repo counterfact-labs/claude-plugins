@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mcpFailureMessage } from './live-agent-diagnostics.mjs';
+import { mcpFailureMessage, consoleRefusal } from './live-agent-diagnostics.mjs';
 
 // FAILURE_REASONS from counterfact-labs/counterfact-local contract/cli-refusals.ts,
 // verified 2026-11-30 (blob 12b410b482e827859886bc363ef98e31dce6137b).
 const contractReasons = [
+  'beta_daily_limit', 'beta_capacity_used',
   'folder_too_large', 'low_balance', 'local_checks_paused', 'cli_update_required',
   'cli_version_too_old', 'release_unavailable', 'plan_over_limit', 'invalid_plan',
   'invalid_body', 'body_too_large', 'free_cap_reached', 'org_spend_limit',
@@ -24,6 +25,20 @@ const contractReasons = [
   'no_agent', 'choose_agent', 'choose_scope', 'relay_frame_too_large',
   'model_answer_invalid',
 ];
+
+for (const [code, explanation] of [
+  ['beta_daily_limit', 'Beta daily limit reached for the live-check account'],
+  ['beta_capacity_used', 'Beta capacity used up; analyses resume at midnight Pacific'],
+]) test('beta refusal explains ' + code + ' without copying private diagnostics', () => {
+  for (const message of [
+    mcpFailureMessage({ reason: code, exitCode: 1, text: 'private-diagnostic' }),
+    consoleRefusal('/api/cli/relay-reservations', 'reserve', { status: 409, value: { code, error: 'private-diagnostic' } }),
+  ]) {
+    assert.ok(message.includes(code), message);
+    assert.ok(message.includes(explanation), message);
+    assert.doesNotMatch(message, /private-diagnostic|not_reported/);
+  }
+});
 
 test('CLI refusal diagnostics report every contract reason', () => {
   const missing = contractReasons.filter(reason => !mcpFailureMessage({ reason, exitCode: 1 })

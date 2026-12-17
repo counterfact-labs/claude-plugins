@@ -1,12 +1,12 @@
 # Live agent integration suite (internal operations; no public README changes).
-# Three paid cases and one free credential refusal in BOTH Claude Code and Codex:
-# six paid analyses, about $12 per run (about $2 each today).
-# Counterfact cap: $15 per run, $5 per analysis, checked against integer priceMicro
+# Three analysis cases and one credential refusal in BOTH Claude Code and Codex:
+# six analyses; free during the Personal beta, otherwise priced by the console.
+# Counterfact cap when priced: $15 per run, $5 per analysis, checked against integer priceMicro
 # before exposing any reservation capability. Coding-agent provider charges are separate.
 # Require a background start and final analysis_status result, CLI summary,
 # console upload receipt and findings URL; exercise the CLI's default mode.
 # Free every run: sign-in, MCP startup from package @counterfact-labs/cli, supported
-# over-cap refusal, /setup (not-yet-live allowed) and README links.
+# over-cap refusal (beta skips after release), /setup (not-yet-live allowed) and README links.
 # Launches: plugin releases published by a user or external integration,
 # manual dispatch, nightly at 03:23 Pacific,
 # and hourly polling of npm latest, console /api/health revision, the production
