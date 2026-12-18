@@ -182,7 +182,7 @@ test("Claude reviews and approves in separate actions with the same pin and thei
     assert.equal(actions.length, 2);
     const [review, approve] = actions;
     assert.equal(review.id, "review");
-    assert.equal(review.uses, "anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c");
+    assert.equal(review.uses, "anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23");
     assert.equal(approve.uses, review.uses);
     const prompt = renderClaudeInput(review.with?.prompt, claudeContext("1"));
     assert.equal(prompt, `Prepared review prompt\n${missingTestRule}\n`);

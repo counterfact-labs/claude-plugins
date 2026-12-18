@@ -94,8 +94,8 @@ jobs:
           echo "review_ids=$review_ids" >> "$GITHUB_OUTPUT"
           echo "issue_comment_ids=$issue_comment_ids" >> "$GITHUB_OUTPUT"
 
-          # Agent mode passes this prompt through; success includes early stops:
-          # https://github.com/anthropics/claude-code-action/blob/4411a9e9b0283becf4b924f7bce360fd7756c78c/src/modes/agent/index.ts
+          # Agent mode passes this prompt through. A run that stops early still counts as success, so always record a verdict:
+          # https://github.com/anthropics/claude-code-action/blob/bbf0250c9672175517039bce8e01e0ec1dfc7b23/src/modes/agent/index.ts#L109-L114
           # The command stops at step 1 when Claude has already commented:
           # https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-review/commands/code-review.md
           # Keep the long prompt out of GitHub expressions and preserve its literal punctuation.
@@ -126,13 +126,13 @@ jobs:
 
       - name: Claude code review
         id: review
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           allowed_bots: "dependabot[bot]"
           # The official marketplace's reserved name rejects local checkouts.
           # The pinned action requires URLs ending in .git, so it cannot accept a ref suffix:
-          # https://github.com/anthropics/claude-code-action/blob/4411a9e9b0283becf4b924f7bce360fd7756c78c/base-action/src/install-plugins.ts
+          # https://github.com/anthropics/claude-code-action/blob/bbf0250c9672175517039bce8e01e0ec1dfc7b23/base-action/src/install-plugins.ts#L3-L8
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
           prompt: |
@@ -289,11 +289,11 @@ jobs:
 
       # Each action revokes its App token at the end; approval uses a fresh action's token.
       # The pinned action declares outputs.conclusion as its execution status:
-      # https://github.com/anthropics/claude-code-action/blob/4411a9e9b0283becf4b924f7bce360fd7756c78c/action.yml#L173-L176
+      # https://github.com/anthropics/claude-code-action/blob/bbf0250c9672175517039bce8e01e0ec1dfc7b23/action.yml#L177-L180
       # Avoid another model call after failure; the script repeats that check for safe direct runs.
       - name: Claude approve
         if: vars.CLAUDE_REVIEW_APPROVE == '1' && steps.review.conclusion == 'success' && steps.review.outputs.conclusion == 'success'
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           REVIEW_INLINE_COMMENT_IDS: ${{ steps.review_start.outputs.inline_comment_ids }}
           REVIEW_REVIEW_IDS: ${{ steps.review_start.outputs.review_ids }}
