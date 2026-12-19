@@ -32,6 +32,8 @@
 # unchanged polls, skipped analyses and cancelled runs cannot resolve an incident.
 # Alerts use a separate lock; recovery cannot close an incident updated after the
 # passing check finished, even if its alert was delayed while waiting for a runner.
+# Candidate dispatches select a plugin ref and Codex CLI version. They verify
+# MCP startup versions and leave hourly identity state, caches and alerts alone.
 # Secrets: ANTHROPIC_API_KEY, OPENAI_API_KEY, COUNTERFACT_LIVE_TEST_KEY; never print values.
 # Offline preview: scripts/live-agent-check.sh check. Offline tests (PyYAML required):
 # node --test --test-concurrency=4 scripts/*.test.mjs
@@ -71,6 +73,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      candidate: ${{ steps.credentials.outputs.candidate }}
       run: ${{ steps.cli.outputs.run }}
       version: ${{ steps.cli.outputs.version }}
       revision: ${{ steps.cli.outputs.revision }}
@@ -89,6 +92,13 @@ jobs:
         run: |
           set +x
           cli_version="${LIVE_AGENT_CLI_VERSION:-latest}"
+          # Git refs are case-sensitive; Actions expression equality is not.
+          # Publish this before validation so invalid candidates cannot alert.
+          if [[ "${LIVE_AGENT_PLUGIN_REF:-main}" == main && "$cli_version" == latest ]]; then
+            echo 'candidate=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'candidate=true' >> "$GITHUB_OUTPUT"
+          fi
           if [[ "$cli_version" != latest && "$cli_version" != next && ! "$cli_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo '::error::Invalid cli_version; use latest, next, or an exact X.Y.Z version'
             exit 1
@@ -287,7 +297,7 @@ jobs:
 
       - name: Record attempted CLI, plugin, console and relay release identities
         id: remember
-        if: always() && needs.poll.outputs.run == 'true' && steps.analysis.outcome != 'skipped'
+        if: always() && needs.poll.outputs.candidate == 'false' && needs.poll.outputs.run == 'true' && steps.analysis.outcome != 'skipped'
         env:
           CLI_VERSION: ${{ steps.recheck.outputs.version }}
           DEPLOY_REVISION: ${{ steps.recheck.outputs.revision }}
@@ -309,7 +319,7 @@ jobs:
 
       - name: Save last attempted release identities
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
-        if: always() && needs.poll.outputs.run == 'true' && steps.remember.outcome == 'success'
+        if: always() && needs.poll.outputs.candidate == 'false' && needs.poll.outputs.run == 'true' && steps.remember.outcome == 'success'
         with:
           path: |
             ${{ env.LIVE_AGENT_VERSION_FILE }}
@@ -329,7 +339,7 @@ jobs:
   alert:
     name: Report live check failures
     needs: [poll, live]
-    if: always() && (needs.poll.result == 'failure' || needs.live.result == 'failure' || needs.live.outputs.analysis == 'success')
+    if: always() && needs.poll.outputs.candidate == 'false' && (needs.poll.result == 'failure' || needs.live.result == 'failure' || needs.live.outputs.analysis == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency:
