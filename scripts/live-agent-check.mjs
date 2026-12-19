@@ -151,7 +151,7 @@ function configure(home, bin, config) {
     '[mcp_servers.counterfact]',
     'default_tools_approval_mode = "approve"',
     `command = ${JSON.stringify(join(bin, 'npx'))}`,
-    `args = ${JSON.stringify(['-y', '@counterfact-labs/cli@' + config.cliVersion, 'mcp'])}`,
+    `args = ${JSON.stringify(['-y', '@counterfact-labs/cli@' + config.codexVersion, 'mcp'])}`,
     'startup_timeout_sec = 120',
     'tool_timeout_sec = 900',
     'required = true',
@@ -295,6 +295,16 @@ function pluginCli(home) {
   }
   return launch;
 }
+async function resolveCodexVersion(config) {
+  if (!config.candidate || isStableVersion(config.cliVersion)) return config.cliVersion;
+  try {
+    const result = await capture('npm', ['view', '@counterfact-labs/cli', 'dist-tags.' + config.cliVersion],
+      { seconds: 120, signal: cancellation.signal });
+    const version = result.stdout.trim();
+    if (result.code === 0 && isStableVersion(version)) return version;
+  } catch { /* Keep registry diagnostics out of exported logs. */ }
+  throw Error('Could not resolve cli_version to an exact X.Y.Z version');
+}
 async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows, config }) {
   const firstRow = rows.length;
   const add = (name, result) => rows.push({ backend, case: name, ...result });
@@ -304,14 +314,17 @@ async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@counterfact-labs/cli', version: '0.0.0' }));
     cpSync(example, folder, { recursive: true });
-    const launch = backend === 'claude' ? pluginCli(home) : { pin: '@counterfact-labs/cli@' + config.cliVersion,
-      args: ['-y', '@counterfact-labs/cli@' + config.cliVersion, 'mcp'] };
+    const launch = backend === 'claude' ? pluginCli(home) : { version: config.codexVersion,
+      args: ['-y', '@counterfact-labs/cli@' + config.codexVersion, 'mcp'] };
     bridge = await startBridge({ key, budget, folder, free: true });
     const env = environment(home, bin, backend, bridge, realNpx);
     try {
       const result = await probeMcp(join(bin, 'npx'), launch.args, { env, cwd: folder, signal: cancellation.signal });
       const version = isStableVersion(result.server.version) ? result.server.version : '(version not reported)';
-      add('MCP package startup', { pass: true, reason: `Initialized counterfact-labs ${version} inside @counterfact-labs/cli` });
+      const pass = !config.candidate || result.server.version === launch.version;
+      add('MCP package startup', { pass, reason: pass
+        ? `Initialized counterfact-labs ${version} inside @counterfact-labs/cli`
+        : `Expected counterfact-labs ${launch.version}; initialized ${version}` });
       add('sign-in', { pass: !result.status.isError && result.status.structuredContent?.signedIn === true,
         reason: result.status.structuredContent?.signedIn === true ? 'Signed in' : 'Sign-in status did not confirm signed in' });
     } catch {
@@ -378,7 +391,11 @@ async function main() {
   if (!key?.trim()) throw Error('COUNTERFACT_LIVE_TEST_KEY is required');
   if (!/^[\x21-\x7e]{1,4096}$/.test(key)) throw Error('Invalid COUNTERFACT_LIVE_TEST_KEY');
   const realNpx = executable('npx');
+  config.codexVersion = await resolveCodexVersion(config);
   const budget = { used: 0, cap: config.cap }, rows = [];
+  if (config.candidate) rows.push({ backend: 'free', case: 'candidate', pass: true,
+    reason: `Plugin ref: ${config.pluginRef}; Codex CLI version: ${config.cliVersion}` +
+      (config.cliVersion === config.codexVersion ? '' : ` (resolved ${config.codexVersion})`) });
   const root = mkdtempSync(join(tmpdir(), 'counterfact-live-')); chmodSync(root, 0o700);
   const interrupt = () => cancellation.abort(); process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
   try {
