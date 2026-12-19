@@ -108,7 +108,7 @@ test('secret gate warns for each absent or blank credential without logging valu
       for (const name of secretNames) env[name] = absent.includes(name) ? blank : 'fictional-' + name + '-value';
       const result = shell(gate.run, env);
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(readFileSync(output, 'utf8'), 'ready=' + (absent.length ? 'false' : 'true') + '\n');
+      assert.equal(readFileSync(output, 'utf8'), 'candidate=false\nready=' + (absent.length ? 'false' : 'true') + '\n');
       if (absent.length) {
         assert.match(result.stdout, /^::warning::Skipping live agent analysis.*missing/im);
         for (const name of absent) assert.ok(result.stdout.includes(name));
@@ -260,8 +260,9 @@ test('a reached analysis advances the cached version even after failure, while s
   ]) {
     rmSync(join(root, 'state'), { recursive: true, force: true });
     const context = {
+      inputs: {},
       always: () => true, success: () => outcome === 'success',
-      needs: { poll: { outputs: { run, version: '0.2.10' } } },
+      needs: { poll: { outputs: { candidate: 'false', run, version: '0.2.10' } } },
       steps: {
         credentials: { outputs: { ready: 'true' } }, cli: { outputs: { run, version: '0.2.10' } },
         [live.id]: { outcome }, remember: { outcome: 'skipped' },
@@ -521,7 +522,8 @@ test('only the alert job can write issues and no skipped suite can resolve an in
     ['success', 'success', 'success', true], ['success', 'success', 'skipped', false],
     ['success', 'skipped', '', false], ['success', 'cancelled', 'cancelled', false],
   ]) assert.equal(runInNewContext(alert.if, { always: () => true,
-    needs: { poll: { result: poll }, live: { result: live, outputs: { analysis } } } }), want);
+    inputs: {},
+    needs: { poll: { result: poll, outputs: { candidate: 'false' } }, live: { result: live, outputs: { analysis } } } }), want);
 });
 
 test('workflow exports only report rows, including after failure, and safely handles absent reports', t => {
@@ -577,4 +579,109 @@ test('paid workflow leaves environment sanitizing to the harness and preserves p
   const r = shell(step.run, { CF_MCP_BACKGROUND: '0' }, root);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, 'run\n--confirm-paid\n--max-dollars\n15\n--timeout-seconds\n900\n');
+});
+
+test('dispatch selections travel through environment to the live script with unchanged defaults', t => {
+  const config = workflow();
+  assert.equal(config.on.workflow_dispatch.inputs.plugin_ref.default, 'main');
+  assert.equal(config.on.workflow_dispatch.inputs.cli_version.default, 'latest');
+  for (const input of Object.values(config.on.workflow_dispatch.inputs)) {
+    assert.equal(input.required, 'false');
+    assert.equal(input.type, 'string');
+  }
+  assert.equal(config.env.LIVE_AGENT_PLUGIN_REF, "${{ inputs.plugin_ref || 'main' }}");
+  assert.equal(config.env.LIVE_AGENT_CLI_VERSION, "${{ inputs.cli_version || 'latest' }}");
+  for (const step of allSteps(config)) assert.doesNotMatch(step.run ?? '', /\$\{\{\s*(?:inputs|github\.event\.inputs)\./);
+  const live = config.jobs.live.steps.find(s => s.id === 'analysis');
+  const root = temporary(t, 'candidate-workflow-'); mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts/live-agent-check.sh'), '#!/bin/bash\nprintf "%s\\n%s\\n" "$LIVE_AGENT_PLUGIN_REF" "$LIVE_AGENT_CLI_VERSION"\n', {mode:0o755});
+  const r = shell(live.run, {LIVE_AGENT_PLUGIN_REF:'pin/cli-0.3.9;$(false)', LIVE_AGENT_CLI_VERSION:'next'}, root);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'pin/cli-0.3.9;$(false)\nnext\n');
+});
+
+test('workflow rejects invalid CLI selectors at its first gate before enabling paid work', t => {
+  const gate = workflow().jobs.poll.steps[0];
+  const root = temporary(t, 'candidate-validation-'), output = join(root, 'output');
+  for (const version of ['latest','next','0.3.9','0.0.0','beta','^0.3.9','01.2.3','1.2.3-beta.1','1.2.3+build','next\n','next; false']) {
+    writeFileSync(output, '');
+    const valid = ['latest','next','0.3.9','0.0.0'].includes(version);
+    const r = shell(gate.run, {LIVE_AGENT_CLI_VERSION:version, RUNNER_TEMP:root,
+      GITHUB_ENV:join(root,'env'), GITHUB_OUTPUT:output,
+      ...Object.fromEntries(secretNames.map(n => [n,'fictional-key']))});
+    assert.equal(r.status, valid ? 0 : 1, version+': '+r.stderr);
+    assert.equal(readFileSync(output,'utf8'), 'candidate='+(version==='latest'?'false':'true')+'\n'+(valid?'ready=true\n':''), version);
+    if (!valid) assert.match(r.stdout, /Invalid cli_version/);
+  }
+});
+
+test('candidate runs cannot remember or cache identities or mutate live alert issues', t => {
+  const config=workflow(), live=config.jobs.live;
+  const remember=live.steps.find(s=>s.id==='remember');
+  const save=live.steps.find(s=>s.uses?.startsWith('actions/cache/save@'));
+  const f=releaseFixture(t);
+  for (const inputs of [
+    {plugin_ref:'pin/cli-0.3.9'}, {cli_version:'next'}, {cli_version:'0.3.9'},
+    {plugin_ref:'pin/cli-0.3.9',cli_version:'next'}, {cli_version:'invalid'}, {plugin_ref:'Main'}, {cli_version:'LATEST'},
+  ]) for (const outcome of ['success','failure','cancelled']) {
+    f.reset();
+    const version=readFileSync(f.version,'utf8'), revision=readFileSync(f.revision,'utf8');
+    const context={inputs,always:()=>true,
+      needs:{poll:{result:outcome==='failure'?'failure':'success',outputs:{run:'true',candidate:'true'}},
+        live:{result:outcome,outputs:{analysis:outcome}}},
+      steps:{analysis:{outcome},remember:{outcome:'success'}}};
+    const shouldRemember=runInNewContext(remember.if,context);
+    if (shouldRemember) {
+      const r=shell(remember.run,{...f.env,CLI_VERSION:'0.2.13',PLUGIN_PIN:'@counterfact-labs/cli@0.2.13',
+        DEPLOY_REVISION:'deploy-2',RELAY_RELEASE:'candidate-relay'},f.root);
+      assert.equal(r.status,0,r.stderr);
+    }
+    assert.equal(shouldRemember,false,JSON.stringify(inputs)+' '+outcome);
+    assert.equal(runInNewContext(save.if,context),false,'candidate cannot save even if remember succeeded');
+    assert.equal(runInNewContext(config.jobs.alert.if,context),false,'candidate cannot open, comment on or close issues');
+    assert.equal(readFileSync(f.version,'utf8'),version);
+    assert.equal(readFileSync(f.revision,'utf8'),revision);
+    const afterPromotion=f.poll({FAKE_VERSION:'0.2.13'});
+    assert.equal(afterPromotion.status,0,afterPromotion.stderr);
+    assert.match(afterPromotion.output,/run=true\n$/,'candidate must not suppress the post-promotion hourly run');
+  }
+});
+
+test('omitted and explicit default inputs retain attempt persistence and alerts', () => {
+  const config=workflow(), steps=config.jobs.live.steps;
+  for (const inputs of [{},{plugin_ref:'main',cli_version:'latest'}]) {
+    const context={inputs,always:()=>true,
+      needs:{poll:{result:'success',outputs:{run:'true',candidate:'false'}},live:{result:'failure',outputs:{analysis:'failure'}}},
+      steps:{analysis:{outcome:'failure'},remember:{outcome:'success'}}};
+    for (const step of [steps.find(s=>s.id==='remember'),steps.find(s=>s.uses?.startsWith('actions/cache/save@'))]) {
+      assert.equal(runInNewContext(step.if,context),true);
+    }
+    assert.equal(runInNewContext(config.jobs.alert.if,context),true);
+  }
+});
+
+test('first gate classifies candidate refs case-sensitively before selector or credential failure', t => {
+  const config=workflow(), gate=config.jobs.poll.steps[0];
+  const root=temporary(t,'candidate-case-'), output=join(root,'output');
+  assert.equal(config.jobs.poll.outputs.candidate,'${{ steps.credentials.outputs.candidate }}');
+  for (const [ref,version,want,status] of [
+    ['main','latest','false',0],['','', 'false',0],['Main','latest','true',0],
+    ['MAIN','latest','true',0],['main','LATEST','true',1],['main','next','true',0],
+  ]) {
+    writeFileSync(output,'');
+    const r=shell(gate.run,{LIVE_AGENT_PLUGIN_REF:ref,LIVE_AGENT_CLI_VERSION:version,
+      GITHUB_OUTPUT:output,GITHUB_ENV:join(root,'env'),RUNNER_TEMP:root});
+    assert.equal(r.status,status,r.stderr);
+    assert.ok(readFileSync(output,'utf8').startsWith('candidate='+want+'\n'),ref+' '+version);
+    for (const candidate of [want,'']) {
+      const context={always:()=>true,inputs:{plugin_ref:ref.toLowerCase(),cli_version:version.toLowerCase()},
+        needs:{poll:{result:'failure',outputs:{run:'true',candidate}},live:{result:'failure',outputs:{analysis:'failure'}}},
+        steps:{analysis:{outcome:'failure'},remember:{outcome:'success'}}};
+      const writes=candidate==='false';
+      for (const step of config.jobs.live.steps.filter(s=>s.id==='remember'||s.uses?.startsWith('actions/cache/save@'))) {
+        assert.equal(runInNewContext(step.if,context),writes,step.name+' '+ref+' '+version);
+      }
+      assert.equal(runInNewContext(config.jobs.alert.if,context),writes,'alert '+ref+' '+version);
+    }
+  }
 });

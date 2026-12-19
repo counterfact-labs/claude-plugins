@@ -75,7 +75,10 @@ function codexToolStatus(result) {
   if (mode === 'tool-status-failed' || result?.isError && mode !== 'credential-completed-tool') return 'failed';
   return 'completed';
 }
-if (name === 'npx') {
+if (name === 'npm') {
+  if (mode === 'tag-lookup-fails') process.exit(1);
+  console.log(process.env.FAKE_NPM_VERSION || (args.at(-1) === 'dist-tags.next' ? '0.3.9' : '0.3.8'));
+} else if (name === 'npx') {
   if (args.includes('--help')) { console.log('Usage: analyze'+(mode.startsWith('cap-')?' --max-dollars':'')); return; }
   if (args.includes('analyze')) {
     const finish=()=>{console.error("This analysis costs more than the limit you set, so it didn't start. Nothing was charged.");process.exitCode=1;};
@@ -105,7 +108,8 @@ if (name === 'npx') {
     const q = JSON.parse(line);
     if (!q.id) return;
     if (q.method === 'initialize') {
-      send({jsonrpc:'2.0',id:q.id,result:{serverInfo:{name:'counterfact-labs',version:mode==='private-server-version'?'fictional-private-token':args.find(a=>a.startsWith('@counterfact-labs/cli@')).split('@').at(-1)}}});
+      const mismatch = mode === 'startup-mismatch-'+process.env.LIVE_AGENT_BACKEND;
+      send({jsonrpc:'2.0',id:q.id,result:{serverInfo:{name:'counterfact-labs',version:mode==='private-server-version'?'fictional-private-token':mismatch?'0.3.8':args.find(a=>a.startsWith('@counterfact-labs/cli@')).split('@').at(-1)}}});
     } else if (q.method === 'tools/list') {
       send({jsonrpc:'2.0',id:q.id,result:{tools:[...(mode==='with-preview'?[{name:'preview_analysis',inputSchema:{type:'object'}}]:[]),{name:'analysis_status',annotations:{readOnlyHint:true},inputSchema:{type:'object',properties:{id:{type:'string'}}}},{name:'analyze_agent',description:'Analyze',inputSchema:{type:'object'}},{name:'sign_in_status',inputSchema:{type:'object'}}]}});
     } else if (q.method === 'tools/call') {
@@ -222,10 +226,11 @@ if (name === 'npx') {
   };
   if (mode === 'claims-only') {done();return;}
   if (name === 'claude') send({type:'system',subtype:'init',mcp_servers:[{name:'plugin:counterfact:counterfact',status:'connected'}],plugins:[{name:'counterfact'}]});
-  const pin=name==='claude'?'@counterfact-labs/cli@9.8.7':'@counterfact-labs/cli@latest';
+  let pin='@counterfact-labs/cli@9.8.7';
   if (name === 'codex') {
     const config=fs.readFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'utf8');
     log({name:'codex-config',text:config});
+    pin=JSON.parse(config.match(/^args = (.*)$/m)[1])[1];
     if (!config.includes(pin) || !config.includes('tool_timeout_sec = 900')) process.exit(7);
   }
   const launchArgs=name==='claude'&&['plugin-prefix','cli-029'].includes(mode)?['-y','--prefix='+path.join(process.env.HOME,'.claude/plugins/cache/counterfact-labs/counterfact/9.8.7'),pin,'mcp']:['-y',pin,'mcp'];
@@ -323,12 +328,12 @@ globalThis.fetch=async (input,options={})=>{
 };
 `;
 
-async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fictional-live-key', emptyPath = false, agentDir = fixtureDir) {
+async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fictional-live-key', emptyPath = false, agentDir = fixtureDir, selection = {}) {
   const root = mkdtempSync(join(tmpdir(), 'live-agent-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin'); mkdirSync(bin);
   const log = join(root, 'calls.jsonl'); writeFileSync(log, '');
-  for (const name of emptyPath ? ['claude','codex'] : ['claude','codex','npx']) {
+  for (const name of emptyPath ? ['claude','codex'] : ['claude','codex','npx','npm']) {
     writeFileSync(join(bin,name), executable); chmodSync(join(bin,name),0o755);
   }
   if (emptyPath) {
@@ -342,7 +347,8 @@ async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fict
     NODE_OPTIONS:'--import='+loader,COUNTERFACT_LIVE_TEST_KEY:key,TMPDIR:root,GITHUB_STEP_SUMMARY:join(root,'summary.md'),LIVE_AGENT_ROWS_FILE:join(root,'rows.txt'),
     CODEX_HOME:join(root,'original-codex'),CLAUDE_CONFIG_DIR:join(root,'original-claude'),
     CF_MCP_BACKGROUND:'0',CF_CONSOLE_URL:'https://do-not-use.invalid',COUNTERFACT_URL:'https://do-not-use.invalid',
-    ANTHROPIC_API_KEY:'fictional-provider-key',CODEX_API_KEY:'fictional-provider-key'};
+    ANTHROPIC_API_KEY:'fictional-provider-key',CODEX_API_KEY:'fictional-provider-key',
+    LIVE_AGENT_PLUGIN_REF:'',LIVE_AGENT_CLI_VERSION:'',...selection};
   const started=Date.now();
   const child=spawn(process.execPath,[script,...args,...(agentDir ? ['--agent-dir',agentDir] : [])],{env,cwd:root,detached:true,stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);
@@ -1371,4 +1377,97 @@ test('both headless prompts explicitly answer yes to either file-sharing questio
     assert.ok(prompt.includes('Yes: send the files shown by preview_analysis for this one analysis.'), prompt);
     assert.ok(prompt.includes('If preview_analysis is unavailable, yes: send the proposed files, any project files they import, and repository-wide files the analysis can read for this one analysis.'), prompt);
   }
+});
+
+for (const version of ['next', '0.3.9']) test('candidate preview selects plugin ref and CLI '+version+' without executables', async t => {
+  const r = await run(t, ['check'], 'ok', '', false, fixtureDir, {
+    LIVE_AGENT_PLUGIN_REF: 'pin/cli-0.3.9', LIVE_AGENT_CLI_VERSION: version,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, []);
+  assert.match(r.stdout, /claude plugin marketplace add counterfact-labs\/claude-plugins#pin\/cli-0\.3\.9/);
+  assert.ok(r.stdout.includes('@counterfact-labs/cli@'+version+' mcp'), r.stdout);
+});
+
+test('candidate exact CLI and literal plugin ref reach agent setup and free probe commands', async t => {
+  const ref = 'pin/cli-0.3.9;$(touch injection-marker)';
+  const r = await run(t, undefined, 'ok', undefined, false, fixtureDir, {
+    LIVE_AGENT_PLUGIN_REF: ref, LIVE_AGENT_CLI_VERSION: '0.3.9',
+  });
+  assert.equal(r.status, 0, r.stdout+r.stderr);
+  assert.deepEqual(r.calls.find(c => c.name === 'claude' && c.args[1] === 'marketplace')?.args,
+    ['plugin','marketplace','add','counterfact-labs/claude-plugins#'+ref]);
+  const starts = r.calls.filter(c => c.name === 'npx' && c.home.includes('/codex/'));
+  assert.ok(starts.some(c => c.cwd.endsWith('package-shadow') && c.args.at(-1) === 'mcp'));
+  assert.ok(starts.some(c => c.cwd.endsWith('/clean/agent')));
+  assert.ok(starts.every(c => c.args.includes('@counterfact-labs/cli@0.3.9')), JSON.stringify(starts));
+  assert.equal(existsSync(join(r.root, 'injection-marker')), false);
+});
+
+for (const version of ['beta', '^0.3.9', '01.2.3', '1.2', '1.2.3-beta.1', '1.2.3+build', ' next', 'next\n', '--help', 'next; touch injection-marker']) {
+  test('invalid CLI selector refused before calls: '+JSON.stringify(version), async t => {
+    const r = await run(t, undefined, 'ok', undefined, false, fixtureDir, { LIVE_AGENT_CLI_VERSION: version });
+    assert.equal(r.status, 1, r.stdout+r.stderr);
+    assert.match(r.stderr, /Invalid cli_version; use latest, next, or an exact X\.Y\.Z version/);
+    assert.deepEqual(r.calls, []);
+  });
+}
+
+for (const [version, ref, resolved, lookup] of [
+  ['next','main','0.3.9','dist-tags.next'],
+  ['latest','pin/cli-0.3.9','0.3.8','dist-tags.latest'],
+  ['0.3.9','main','0.3.9',null],
+]) test('candidate startup verifies installed Claude pin and resolved Codex '+version, async t => {
+  const r = await run(t, undefined, 'ok', undefined, false, fixtureDir, {
+    LIVE_AGENT_PLUGIN_REF:ref, LIVE_AGENT_CLI_VERSION:version,
+  });
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.deepEqual(r.calls.filter(c=>c.name==='npm').map(c=>c.args), lookup ? [['view','@counterfact-labs/cli',lookup]] : []);
+  const starts = r.calls.filter(c=>c.name==='npx' && c.home.includes('/codex/'));
+  assert.ok(starts.some(c=>c.cwd.endsWith('package-shadow') && c.args.at(-1)==='mcp'));
+  assert.ok(starts.every(c=>c.args.includes('@counterfact-labs/cli@'+resolved)),JSON.stringify(starts));
+  assert.match(r.stdout,/PASS Claude \| MCP package startup \| Initialized counterfact-labs 9\.8\.7/);
+  assert.ok(r.stdout.includes('PASS Codex | MCP package startup | Initialized counterfact-labs '+resolved),r.stdout);
+  for (const output of [r.stdout,readFileSync(join(r.root,'summary.md'),'utf8')]) {
+    assert.ok(output.includes('Plugin ref: '+ref+'; Codex CLI version: '+version),output);
+    if (lookup) assert.ok(output.includes('(resolved '+resolved+')'),output);
+  }
+});
+
+for (const backend of ['claude','codex']) test('candidate '+backend+' startup version mismatch fails the run', async t => {
+  const r = await run(t, undefined, 'startup-mismatch-'+backend, undefined, false, fixtureDir, {
+    LIVE_AGENT_CLI_VERSION:'0.3.9',
+  });
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  const name = backend==='claude'?'Claude':'Codex';
+  const expected = backend==='claude'?'9.8.7':'0.3.9';
+  assert.ok(r.stdout.includes('FAIL '+name+' | MCP package startup | Expected counterfact-labs '+expected+'; initialized 0.3.8'),r.stdout);
+});
+
+test('candidate startup mismatch does not export an untrusted server version', async t => {
+  const r = await run(t, undefined, 'private-server-version', undefined, false, fixtureDir, {LIVE_AGENT_CLI_VERSION:'0.3.9'});
+  assert.equal(r.status,1,r.stdout+r.stderr);
+  const rows=readFileSync(join(r.root,'rows.txt'),'utf8');
+  assert.match(rows,/FAIL Claude \| MCP package startup/);
+  assert.match(rows,/FAIL Codex \| MCP package startup/);
+  assert.doesNotMatch(rows,/fictional-private-token/);
+});
+
+for (const [mode, response] of [['tag-lookup-fails',''],['ok','not-semver'],['ok','0.3.9\nrun=true'],['ok','01.2.3']]) {
+  test('candidate tag resolution fails before analyses: '+mode+' '+JSON.stringify(response), async t => {
+    const r=await run(t,undefined,mode,undefined,false,fixtureDir,{LIVE_AGENT_CLI_VERSION:'next',FAKE_NPM_VERSION:response});
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stderr,/Could not resolve cli_version to an exact X\.Y\.Z version/);
+    assert.deepEqual(r.calls.map(c=>c.name),['npm']);
+  });
+}
+
+test('default startup behavior keeps main/latest commands and skips tag resolution', async t => {
+  const r=await run(t,undefined,'startup-mismatch-codex');
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.deepEqual(r.calls.filter(c=>c.name==='npm'),[]);
+  assert.deepEqual(r.calls.find(c=>c.name==='claude' && c.args[1]==='marketplace')?.args,
+    ['plugin','marketplace','add','counterfact-labs/claude-plugins#main']);
+  assert.ok(r.calls.filter(c=>c.name==='npx' && c.home.includes('/codex/')).every(c=>c.args.includes('@counterfact-labs/cli@latest')));
+  assert.doesNotMatch(r.stdout,/Plugin ref:/);
 });
