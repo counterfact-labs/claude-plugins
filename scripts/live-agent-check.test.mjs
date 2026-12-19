@@ -222,10 +222,11 @@ if (name === 'npx') {
   };
   if (mode === 'claims-only') {done();return;}
   if (name === 'claude') send({type:'system',subtype:'init',mcp_servers:[{name:'plugin:counterfact:counterfact',status:'connected'}],plugins:[{name:'counterfact'}]});
-  const pin=name==='claude'?'@counterfact-labs/cli@9.8.7':'@counterfact-labs/cli@latest';
+  let pin='@counterfact-labs/cli@9.8.7';
   if (name === 'codex') {
     const config=fs.readFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'utf8');
     log({name:'codex-config',text:config});
+    pin=JSON.parse(config.match(/^args = (.*)$/m)[1])[1];
     if (!config.includes(pin) || !config.includes('tool_timeout_sec = 900')) process.exit(7);
   }
   const launchArgs=name==='claude'&&['plugin-prefix','cli-029'].includes(mode)?['-y','--prefix='+path.join(process.env.HOME,'.claude/plugins/cache/counterfact-labs/counterfact/9.8.7'),pin,'mcp']:['-y',pin,'mcp'];
@@ -323,7 +324,7 @@ globalThis.fetch=async (input,options={})=>{
 };
 `;
 
-async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fictional-live-key', emptyPath = false, agentDir = fixtureDir) {
+async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fictional-live-key', emptyPath = false, agentDir = fixtureDir, selection = {}) {
   const root = mkdtempSync(join(tmpdir(), 'live-agent-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, 'bin'); mkdirSync(bin);
@@ -342,7 +343,8 @@ async function run(t, args = ['run', '--confirm-paid'], mode = 'ok', key = 'fict
     NODE_OPTIONS:'--import='+loader,COUNTERFACT_LIVE_TEST_KEY:key,TMPDIR:root,GITHUB_STEP_SUMMARY:join(root,'summary.md'),LIVE_AGENT_ROWS_FILE:join(root,'rows.txt'),
     CODEX_HOME:join(root,'original-codex'),CLAUDE_CONFIG_DIR:join(root,'original-claude'),
     CF_MCP_BACKGROUND:'0',CF_CONSOLE_URL:'https://do-not-use.invalid',COUNTERFACT_URL:'https://do-not-use.invalid',
-    ANTHROPIC_API_KEY:'fictional-provider-key',CODEX_API_KEY:'fictional-provider-key'};
+    ANTHROPIC_API_KEY:'fictional-provider-key',CODEX_API_KEY:'fictional-provider-key',
+    LIVE_AGENT_PLUGIN_REF:'',LIVE_AGENT_CLI_VERSION:'',...selection};
   const started=Date.now();
   const child=spawn(process.execPath,[script,...args,...(agentDir ? ['--agent-dir',agentDir] : [])],{env,cwd:root,detached:true,stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';child.stdout.on('data',s=>stdout+=s);child.stderr.on('data',s=>stderr+=s);
@@ -1372,3 +1374,37 @@ test('both headless prompts explicitly answer yes to either file-sharing questio
     assert.ok(prompt.includes('If preview_analysis is unavailable, yes: send the proposed files, any project files they import, and repository-wide files the analysis can read for this one analysis.'), prompt);
   }
 });
+
+for (const version of ['next', '0.3.9']) test('candidate preview selects plugin ref and CLI '+version+' without executables', async t => {
+  const r = await run(t, ['check'], 'ok', '', false, fixtureDir, {
+    LIVE_AGENT_PLUGIN_REF: 'pin/cli-0.3.9', LIVE_AGENT_CLI_VERSION: version,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, []);
+  assert.match(r.stdout, /claude plugin marketplace add counterfact-labs\/claude-plugins#pin\/cli-0\.3\.9/);
+  assert.ok(r.stdout.includes('@counterfact-labs/cli@'+version+' mcp'), r.stdout);
+});
+
+test('candidate exact CLI and literal plugin ref reach agent setup and free probe commands', async t => {
+  const ref = 'pin/cli-0.3.9;$(touch injection-marker)';
+  const r = await run(t, undefined, 'ok', undefined, false, fixtureDir, {
+    LIVE_AGENT_PLUGIN_REF: ref, LIVE_AGENT_CLI_VERSION: '0.3.9',
+  });
+  assert.equal(r.status, 0, r.stdout+r.stderr);
+  assert.deepEqual(r.calls.find(c => c.name === 'claude' && c.args[1] === 'marketplace')?.args,
+    ['plugin','marketplace','add','counterfact-labs/claude-plugins#'+ref]);
+  const starts = r.calls.filter(c => c.name === 'npx' && c.home.includes('/codex/'));
+  assert.ok(starts.some(c => c.cwd.endsWith('package-shadow') && c.args.at(-1) === 'mcp'));
+  assert.ok(starts.some(c => c.cwd.endsWith('/clean/agent')));
+  assert.ok(starts.every(c => c.args.includes('@counterfact-labs/cli@0.3.9')), JSON.stringify(starts));
+  assert.equal(existsSync(join(r.root, 'injection-marker')), false);
+});
+
+for (const version of ['beta', '^0.3.9', '01.2.3', '1.2', '1.2.3-beta.1', '1.2.3+build', ' next', 'next\n', '--help', 'next; touch injection-marker']) {
+  test('invalid CLI selector refused before calls: '+JSON.stringify(version), async t => {
+    const r = await run(t, undefined, 'ok', undefined, false, fixtureDir, { LIVE_AGENT_CLI_VERSION: version });
+    assert.equal(r.status, 1, r.stdout+r.stderr);
+    assert.match(r.stderr, /Invalid cli_version; use latest, next, or an exact X\.Y\.Z version/);
+    assert.deepEqual(r.calls, []);
+  });
+}

@@ -578,3 +578,37 @@ test('paid workflow leaves environment sanitizing to the harness and preserves p
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, 'run\n--confirm-paid\n--max-dollars\n15\n--timeout-seconds\n900\n');
 });
+
+test('dispatch selections travel through environment to the live script with unchanged defaults', t => {
+  const config = workflow();
+  assert.equal(config.on.workflow_dispatch.inputs.plugin_ref.default, 'main');
+  assert.equal(config.on.workflow_dispatch.inputs.cli_version.default, 'latest');
+  for (const input of Object.values(config.on.workflow_dispatch.inputs)) {
+    assert.equal(input.required, 'false');
+    assert.equal(input.type, 'string');
+  }
+  assert.equal(config.env.LIVE_AGENT_PLUGIN_REF, "${{ inputs.plugin_ref || 'main' }}");
+  assert.equal(config.env.LIVE_AGENT_CLI_VERSION, "${{ inputs.cli_version || 'latest' }}");
+  for (const step of allSteps(config)) assert.doesNotMatch(step.run ?? '', /\$\{\{\s*(?:inputs|github\.event\.inputs)\./);
+  const live = config.jobs.live.steps.find(s => s.id === 'analysis');
+  const root = temporary(t, 'candidate-workflow-'); mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts/live-agent-check.sh'), '#!/bin/bash\nprintf "%s\\n%s\\n" "$LIVE_AGENT_PLUGIN_REF" "$LIVE_AGENT_CLI_VERSION"\n', {mode:0o755});
+  const r = shell(live.run, {LIVE_AGENT_PLUGIN_REF:'pin/cli-0.3.9;$(false)', LIVE_AGENT_CLI_VERSION:'next'}, root);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'pin/cli-0.3.9;$(false)\nnext\n');
+});
+
+test('workflow rejects invalid CLI selectors at its first gate before enabling paid work', t => {
+  const gate = workflow().jobs.poll.steps[0];
+  const root = temporary(t, 'candidate-validation-'), output = join(root, 'output');
+  for (const version of ['latest','next','0.3.9','0.0.0','beta','^0.3.9','01.2.3','1.2.3-beta.1','1.2.3+build','next\n','next; false']) {
+    writeFileSync(output, '');
+    const valid = ['latest','next','0.3.9','0.0.0'].includes(version);
+    const r = shell(gate.run, {LIVE_AGENT_CLI_VERSION:version, RUNNER_TEMP:root,
+      GITHUB_ENV:join(root,'env'), GITHUB_OUTPUT:output,
+      ...Object.fromEntries(secretNames.map(n => [n,'fictional-key']))});
+    assert.equal(r.status, valid ? 0 : 1, version+': '+r.stderr);
+    assert.equal(readFileSync(output,'utf8'), valid ? 'ready=true\n' : '', version);
+    if (!valid) assert.match(r.stdout, /Invalid cli_version/);
+  }
+});

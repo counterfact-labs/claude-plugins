@@ -42,6 +42,17 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      plugin_ref:
+        description: 'claude-plugins git ref for Claude Code'
+        required: false
+        default: main
+        type: string
+      cli_version:
+        description: 'Codex CLI version: latest, next, or exact X.Y.Z'
+        required: false
+        default: latest
+        type: string
   schedule:
     - cron: '17 * * * *'
     - cron: '23 10 * * *'
@@ -49,6 +60,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  LIVE_AGENT_PLUGIN_REF: ${{ inputs.plugin_ref || 'main' }}
+  LIVE_AGENT_CLI_VERSION: ${{ inputs.cli_version || 'latest' }}
 
 jobs:
   poll:
@@ -73,6 +88,11 @@ jobs:
           COUNTERFACT_LIVE_TEST_KEY: ${{ secrets.COUNTERFACT_LIVE_TEST_KEY }}
         run: |
           set +x
+          cli_version="${LIVE_AGENT_CLI_VERSION:-latest}"
+          if [[ "$cli_version" != latest && "$cli_version" != next && ! "$cli_version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Invalid cli_version; use latest, next, or an exact X.Y.Z version'
+            exit 1
+          fi
           printf 'LIVE_AGENT_VERSION_FILE=%s/live-agent-version/last-version\nLIVE_AGENT_REVISION_FILE=%s/live-agent-version/last-revision\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
           missing=()
           for name in ANTHROPIC_API_KEY OPENAI_API_KEY COUNTERFACT_LIVE_TEST_KEY; do

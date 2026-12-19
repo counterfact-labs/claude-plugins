@@ -39,7 +39,13 @@ function options(args) {
       Number(seconds) < 1 || Number(seconds) > 3600) {
     throw Error('Invalid --timeout-seconds; use 1-3600');
   }
-  return { mode, cap: Math.round(Number(max) * 1e6), seconds: Number(seconds), confirmed, agentDir: resolve(agentDir) };
+  const pluginRef = process.env.LIVE_AGENT_PLUGIN_REF || 'main';
+  const cliVersion = process.env.LIVE_AGENT_CLI_VERSION || 'latest';
+  if (!['latest', 'next'].includes(cliVersion) && !(isStableVersion(cliVersion) && cliVersion.trim() === cliVersion)) {
+    throw Error('Invalid cli_version; use latest, next, or an exact X.Y.Z version');
+  }
+  return { mode, cap: Math.round(Number(max) * 1e6), seconds: Number(seconds), confirmed, agentDir: resolve(agentDir),
+    pluginRef, cliVersion, candidate: pluginRef !== 'main' || cliVersion !== 'latest' };
 }
 function prompt(backend) {
   return (backend === 'claude' ? '/counterfact:counterfact .\n' : '') +
@@ -53,9 +59,9 @@ function prompt(backend) {
     'Keep the MCP session open until completion; a running reply is not a completed analysis. ' +
     'Return the CLI summary and full console findings URL from the final analysis_status result. If anything fails, report the failure.';
 }
-function commands(backend) {
+function commands(backend, config) {
   if (backend === 'claude') return [
-    ['claude', ['plugin', 'marketplace', 'add', 'counterfact-labs/claude-plugins#main']],
+    ['claude', ['plugin', 'marketplace', 'add', 'counterfact-labs/claude-plugins#' + config.pluginRef]],
     ['claude', ['plugin', 'install', 'counterfact@counterfact-labs', '--scope', 'user']],
     ['claude', ['-p', prompt(backend), '--verbose', '--output-format', 'stream-json', '--no-session-persistence',
       '--permission-mode', 'dontAsk', '--tools', 'Read,Skill', '--allowedTools', 'Read,Skill,mcp__plugin_counterfact_counterfact__*']],
@@ -68,14 +74,14 @@ function preview(config) {
   console.log(`Copy ${config.agentDir} separately for Claude and Codex under a private temporary directory (clean case; the other cases use their dedicated fixtures).`);
   console.log('Each gets fresh HOME, CODEX_HOME, CLAUDE_CONFIG_DIR, XDG directories, and npm cache; use provider credentials from environment only.');
   console.log('Install an npx stdio adapter ahead of PATH. It launches the published MCP server, captures actual protocol replies, and permits one analysis per agent per case.');
-  console.log('Codex config: npx -y @counterfact-labs/cli@latest mcp; startup_timeout_sec=120; tool_timeout_sec=900; approval_policy=never; default_tools_approval_mode=approve.');
+  console.log(`Codex config: npx -y @counterfact-labs/cli@${config.cliVersion} mcp; startup_timeout_sec=120; tool_timeout_sec=900; approval_policy=never; default_tools_approval_mode=approve.`);
   console.log('The CLI credential read is served in memory. A loopback transport adds the test key only to production console HTTPS requests.');
   console.log('Withhold each reservation capability until its priceMicro is a nonnegative safe integer and the combined price fits the cap; otherwise release the hold before model work.');
   console.log('A zero price also requires explicit console beta metadata; missing or invalid prices never count as free. Beta uploads must settle as charged with a zero amount.');
   console.log('A temporary balance hold may occur before the price is available. Coding-agent provider costs are separate and are not bounded by this Counterfact cap.');
   for (const backend of ['claude', 'codex']) {
     console.log(`\n${backend}: cwd=<temporary>/${backend}/agent; HOME=<temporary>/${backend}/home`);
-    for (const [command, args] of commands(backend)) console.log([command, ...args.map(quote)].join(' '));
+    for (const [command, args] of commands(backend, config)) console.log([command, ...args.map(quote)].join(' '));
   }
   console.log(`\nPer-command deadline: ${config.seconds}s; terminate process groups and remove temporary files on exit or interruption.`);
   console.log('Require MCP initialization, a background analyze_agent start, a completed analysis_status result, CLI summary, an actual console upload receipt, and the matching URL in the final coding-agent response.');
@@ -133,7 +139,7 @@ function environment(home, bin, backend, bridge, realNpx) {
   env.CODEX_API_KEY ??= env.OPENAI_API_KEY;
   return env;
 }
-function configure(home, bin) {
+function configure(home, bin, config) {
   mkdirSync(join(home, '.codex'), { recursive: true }); mkdirSync(join(home, '.claude'), { recursive: true });
   writeFileSync(join(home, '.npmrc'), '');
   writeFileSync(join(home, '.claude/settings.json'), JSON.stringify({ permissions: { allow: [
@@ -145,7 +151,7 @@ function configure(home, bin) {
     '[mcp_servers.counterfact]',
     'default_tools_approval_mode = "approve"',
     `command = ${JSON.stringify(join(bin, 'npx'))}`,
-    'args = ["-y", "@counterfact-labs/cli@latest", "mcp"]',
+    `args = ${JSON.stringify(['-y', '@counterfact-labs/cli@' + config.cliVersion, 'mcp'])}`,
     'startup_timeout_sec = 120',
     'tool_timeout_sec = 900',
     'required = true',
@@ -289,7 +295,7 @@ function pluginCli(home) {
   }
   return launch;
 }
-async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows }) {
+async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows, config }) {
   const firstRow = rows.length;
   const add = (name, result) => rows.push({ backend, case: name, ...result });
   let bridge;
@@ -298,7 +304,8 @@ async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@counterfact-labs/cli', version: '0.0.0' }));
     cpSync(example, folder, { recursive: true });
-    const launch = backend === 'claude' ? pluginCli(home) : { pin: '@counterfact-labs/cli@latest', args: ['-y', '@counterfact-labs/cli@latest', 'mcp'] };
+    const launch = backend === 'claude' ? pluginCli(home) : { pin: '@counterfact-labs/cli@' + config.cliVersion,
+      args: ['-y', '@counterfact-labs/cli@' + config.cliVersion, 'mcp'] };
     bridge = await startBridge({ key, budget, folder, free: true });
     const env = environment(home, bin, backend, bridge, realNpx);
     try {
@@ -380,14 +387,14 @@ async function main() {
       const home = join(root, backend, 'home'), bin = join(root, backend, 'bin');
       let setupFailure;
       try {
-        mkdirSync(bin, { recursive: true }); configure(home, bin);
+        mkdirSync(bin, { recursive: true }); configure(home, bin, config);
         writeFileSync(join(bin, 'npx'), `#!/usr/bin/env bash\nexec ${quote(process.execPath)} ${quote(adapter)} "$@"\n`, { mode: 0o700 });
         const env = environment(home, bin, backend, { url: '', token: '' }, realNpx);
-        for (const [command, args] of commands(backend).slice(0, -1)) {
+        for (const [command, args] of commands(backend, config).slice(0, -1)) {
           await runCommand(command, args, env, home, config.seconds, new AbortController().signal);
         }
       } catch (error) { setupFailure = error.message; }
-      if (!setupFailure) await freeProbes({ backend, home, bin, root, key, budget, realNpx, rows });
+      if (!setupFailure) await freeProbes({ backend, home, bin, root, key, budget, realNpx, rows, config });
       for (const spec of cases) {
         const started = Date.now(), folder = join(root, backend, spec.id, 'agent');
         let bridge, row;
@@ -398,7 +405,7 @@ async function main() {
           cpSync(source, folder, { recursive: true, filter: path => { if (lstatSync(path).isSymbolicLink()) throw Error('Example must not contain symlinks'); return true; } });
           bridge = await startBridge({ key, budget, folder });
           const env = environment(home, bin, backend, bridge, realNpx);
-          const [command, args] = commands(backend).at(-1);
+          const [command, args] = commands(backend, config).at(-1);
           const output = await runCommand(command, args, env, folder, config.seconds, bridge.signal);
           const receipt = validate(backend, output, bridge.state, spec.id);
           const result = analysisResult(bridge.state);
