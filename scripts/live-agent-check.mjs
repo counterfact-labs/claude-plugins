@@ -182,7 +182,10 @@ function mcpOutcome(state, caseId) {
       file.path.replace(/^(?:\.\/)+/, '') === path));
   const refusal = proposed ? credentialProposalRefusalMessage : credentialRefusalMessage;
   const noAgentChoice = structured?.kind === 'no_agent' && Array.isArray(structured.candidates) && !structured.candidates.length;
-  const credentialMessageAvailable = spec?.expect === 'refused' && text.trim() === credentialSkippedPromptMessage(spec.files[0]);
+  // CLI 0.3.9+ follows the message with one `"path":line: kind` line per detected location (counterfact-local #503).
+  const [firstLine, ...locationLines] = text.trim().split(/\r?\n/);
+  const credentialMessageAvailable = spec?.expect === 'refused' && firstLine === credentialSkippedPromptMessage(spec.files[0]) &&
+    locationLines.every(line => /^"(?:[^"\\]|\\.)+":[1-9]\d*: \S[^\r\n]*$/.test(line));
   const expectedChoice = credentialMessageAvailable ? noAgentChoice : proposed ? structured?.kind === undefined : noAgentChoice;
   if (spec?.expect === 'refused' && result?.isError === true && structured?.exitCode === 1 &&
       (!proposed || expectedProposal) && expectedChoice && (credentialMessageAvailable || text.trim() === refusal) && state.reservationRequests === 0 &&

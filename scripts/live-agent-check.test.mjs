@@ -26,6 +26,13 @@ const mode = process.env.FAKE_MODE;
 const uploadFinding = ${uploadFinding.toString()};
 const noAgentMessage = ${JSON.stringify(credentialRefusalMessage)};
 const proposalMessage = ${JSON.stringify(credentialProposalRefusalMessage)};
+// CLI 0.3.9+ appends one "path":line: kind line per detected credential location.
+const credentialLocationLines = {
+  'credential-new-location-one': '\\n"system_prompt.md":12: GitHub token',
+  'credential-new-location-two': '\\n"system_prompt.md":12: GitHub token\\n"system_prompt.md":14: AWS access key',
+  'credential-new-location-malformed': '\\n"system_prompt.md":12: GitHub token\\nsystem_prompt.md line 14 GitHub token',
+  'credential-new-location-wrong-first': '\\n"system_prompt.md":12: GitHub token',
+};
 const skippedPromptMessage = 'Counterfact skipped system_prompt.md because it appears to contain a credential, so no agent prompt was left to analyze. Remove the credential and try again.';
 const log = value => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(value) + '\\n');
 log({name, args, home: process.env.HOME, cwd: process.cwd(), keyPresent: !!process.env.COUNTERFACT_LIVE_TEST_KEY,
@@ -168,7 +175,7 @@ if (name === 'npm') {
           const proposed=q.params.arguments.proposal!==undefined;
           const modern=mode.startsWith('credential-new');
           const proposalRefusal=!modern&&(mode==='credential-proposal-without-proposal'||proposed&&mode!=='credential-no-agent-with-proposal');
-          const text=modern?(mode==='credential-new-wrong-file'?skippedPromptMessage.replace('system_prompt.md','other.md'):skippedPromptMessage):mode==='credential-wrong-refusal'?'Analysis could not finish':proposalRefusal?proposalMessage:noAgentMessage;
+          const text=modern?(mode==='credential-new-wrong-file'||mode==='credential-new-location-wrong-first'?skippedPromptMessage.replace('system_prompt.md','other.md'):skippedPromptMessage)+(credentialLocationLines[mode]??''):mode==='credential-wrong-refusal'?'Analysis could not finish':proposalRefusal?proposalMessage:noAgentMessage;
           send({jsonrpc:'2.0',id:q.id,result:{isError:true,content:[{type:'text',text}],structuredContent:{text,exitCode:1,...(proposalRefusal?{}:{kind:mode==='credential-new-wrong-kind'?'choose_agent':'no_agent',candidates:mode==='credential-new-candidates'?[{folder:'.',reason:'system_prompt.md'}]:[]}),...(modern?{skippedPrompts:['system_prompt.md']}:{}),reason:'request_failed'}}});
           return;
         }
@@ -1304,7 +1311,13 @@ test('credential new message names the skipped prompt for both proposal and disc
   assert.equal(r.calls.filter(c=>c.name==='console'&&c.action==='reserve').length,6);
   assert.equal(r.calls.filter(c=>c.name==='console'&&c.path==='/api/cli/checks/local').length,6);
 });
-for(const mode of ['credential-new-wrong-file','credential-new-wrong-kind','credential-new-candidates','credential-new-paid-refusal','credential-new-invalid-proposal'])test('credential new message rejects '+mode,async t=>{
+for(const mode of ['credential-new-location-one','credential-new-location-two'])test('credential new message accepts '+mode+' after the skipped-prompt message',async t=>{
+  const r=await run(t,undefined,mode);
+  assert.equal(r.status,0,r.stdout+r.stderr);
+  for(const backend of ['Claude','Codex'])assert.match(r.stdout,new RegExp('PASS '+backend+' \\| planted-credential \\| Credential-containing prompt refused before reservation; charged \\$0.00'));
+  for(const output of [r.stdout,readFileSync(join(r.root,'summary.md'),'utf8')])assert.doesNotMatch(output,/credential message not yet available/);
+});
+for(const mode of ['credential-new-wrong-file','credential-new-wrong-kind','credential-new-candidates','credential-new-paid-refusal','credential-new-invalid-proposal','credential-new-location-malformed','credential-new-location-wrong-first'])test('credential new message rejects '+mode,async t=>{
   const r=await run(t,undefined,mode);
   assert.equal(r.status,1,r.stdout+r.stderr);
   assert.match(r.stdout,/FAIL Claude \| planted-credential/);
