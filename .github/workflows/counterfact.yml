@@ -1,0 +1,40 @@
+name: Counterfact
+on:
+  schedule:
+    - cron: "23 14 * * *"   # once a day at 14:23 UTC (6:23 AM Pacific in winter, 7:23 AM in summer)
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: Pull request number to check. Leave empty to check the default branch.
+        required: false
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  gate:
+    if: github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')
+    runs-on: ubuntu-latest
+    outputs:
+      allowed: ${{ steps.request.outputs.allowed }}
+      kind: ${{ steps.request.outputs.kind }}
+      pull-request: ${{ steps.request.outputs.pull-request }}
+    steps:
+      - id: request
+        uses: counterfact-labs/counterfact-action@d65e73249366e425c02fa6edb296926c26102e0e  # v1
+        with:
+          mode: gate
+  check:
+    needs: gate
+    if: needs.gate.outputs.allowed == 'true'
+    concurrency:
+      group: counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request || 'default-branch' }}
+      cancel-in-progress: ${{ needs.gate.outputs.kind == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: counterfact-labs/counterfact-action@d65e73249366e425c02fa6edb296926c26102e0e  # v1
+        with:
+          token: ${{ secrets.COUNTERFACT_TOKEN }}
