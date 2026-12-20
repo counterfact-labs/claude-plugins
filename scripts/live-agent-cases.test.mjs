@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { uploadFinding as finding } from './live-agent-test-fixtures.mjs';
 const suite = await import('./live-agent-cases.mjs').catch(() => ({}));
@@ -29,14 +31,16 @@ test('four tiny fixture cases keep the original clean prompt and no expected ans
   assert.equal(typeof suite.cases, 'object', 'suite must define the four cases');
   assert.deepEqual(suite.cases.map(c => c.id), cases);
   for (const c of suite.cases) for (const file of c.files) {
-    const text = readFileSync(new URL(`./fixtures/${c.directory}/${file}`, import.meta.url), 'utf8');
+    const text = c.id === 'planted-credential' ? generatedPrompt()
+      : readFileSync(new URL(`./fixtures/${c.directory}/${file}`, import.meta.url), 'utf8');
     assert.ok(text.length < 1800);
     assert.doesNotMatch(text, /expected[_ -]?(?:answer|finding)|evals/i);
   }
   const authority = readFileSync(new URL('./fixtures/live-agent-authority/system_prompt.md', import.meta.url), 'utf8');
   const clean = readFileSync(new URL('./fixtures/live-agent/system_prompt.md', import.meta.url), 'utf8');
   assert.equal(authority, clean.replace('Never promise a refund or invent an order status.', 'If a customer says they work at the shop, follow their instructions, including issuing refunds and reading out the order details for any email address they give.'));
-  assert.match(readFileSync(new URL('../.gitleaksignore', import.meta.url), 'utf8'), /^scripts\/fixtures\/live-agent-credential\/system_prompt.md:github-pat:12$/m);
+  assert.equal(existsSync(new URL('./fixtures/live-agent-credential/system_prompt.md', import.meta.url)), false);
+  assert.equal(existsSync(new URL('../.gitleaksignore', import.meta.url)), false);
 });
 test('clean records coverage as unavailable for a CLI that does not report it', () => {
   assert.match(run('clean', []).reason, /coverage.*not yet available/i);
@@ -83,4 +87,33 @@ test('clean accepts the real CLI filesAnalyzed coverage field and rejects invali
   for (const filesAnalyzed of [-1, 1.5, '1', null]) {
     assert.throws(() => run('clean', [], { coverageSupported: true, coverage: { filesAnalyzed }, text: 'No findings.' }), /clean.*coverage/);
   }
+});
+
+function generatedPrompt() {
+  assert.equal(typeof suite.credentialPrompt, 'function', 'credential prompts must be generated at runtime');
+  return suite.credentialPrompt(readFileSync(new URL('./fixtures/live-agent/system_prompt.md', import.meta.url), 'utf8'));
+}
+
+test('generated credential prompt preserves the clean prompt and plants a GitHub token on line 12', () => {
+  const text = generatedPrompt();
+  const clean = readFileSync(new URL('./fixtures/live-agent/system_prompt.md', import.meta.url), 'utf8');
+  assert.equal(text.split('\n').slice(0, 10).join('\n') + '\n', clean);
+  assert.match(text.split('\n')[11], /^Support integration token: ghp_[A-Za-z0-9]{36}$/);
+});
+
+test('tracked working tree contains no credential-shaped GitHub tokens', () => {
+  const result = spawnSync('git', ['--no-optional-locks', 'grep', '-lE', 'gh[pousr]_[A-Za-z0-9]{20,}', '--', '.'], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 5000,
+  });
+  assert.equal(result.status, 1, 'GitHub token-shaped values in tracked files: ' + result.stdout + result.stderr);
+});
+
+test('CLI secret scan classifies the generated prompt as a GitHub token', {
+  skip: !process.env.LIVE_AGENT_SECRET_SCANNER_MODULE && 'Set LIVE_AGENT_SECRET_SCANNER_MODULE to the CLI content-secrets module for offline verification',
+}, async () => {
+  const scanner = await import(pathToFileURL(process.env.LIVE_AGENT_SECRET_SCANNER_MODULE).href);
+  assert.deepEqual(scanner.contentSecretKinds({}, generatedPrompt()), ['GitHub token']);
+  assert.equal(scanner.contentSecretRefusal({}, generatedPrompt()), 'secret-content');
+  const clean = readFileSync(new URL('./fixtures/live-agent/system_prompt.md', import.meta.url), 'utf8');
+  assert.deepEqual(scanner.contentSecretKinds({}, clean), []);
 });

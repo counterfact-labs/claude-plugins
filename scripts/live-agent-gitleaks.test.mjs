@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync, mkdirSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import * as cases from './live-agent-cases.mjs';
 import { runInNewContext } from 'node:vm';
 import { workflow } from './workflow-test-helpers.mjs';
 
@@ -29,24 +30,39 @@ test('gitleaks cancels superseded PR scans and keeps each push scan independent'
   assert.notEqual(pr.group, push.group);
 });
 
-test('git scan expands the deliberate fixture fingerprint for only the scanned commits', t => {
+for (const base of ['a'.repeat(40), '0'.repeat(40)]) test('git scan checks the requested range without fixture exceptions: ' + base[0], t => {
   const root = mkdtempSync(join(tmpdir(), 'fixture-key-scan-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const program = workflow('gitleaks.yml').jobs.scan.steps.find(s => s.run).run;
   const bin = join(root, 'bin'); mkdirSync(bin);
   const commit = 'b'.repeat(40);
-  writeFileSync(join(bin, 'git'), '#!/bin/bash\nif [[ "$1" == rev-list ]]; then printf "%s\\n%s\\n" "$FAKE_COMMIT" "$CHANGED_COMMIT"; elif [[ "$1" == show ]]; then if [[ "$2" == c* ]]; then cat "$REPLACEMENT_FILE"; else cat "$FIXTURE_FILE"; fi; fi\n', { mode: 0o755 });
-  const fixture=new URL('./fixtures/live-agent-credential/system_prompt.md',import.meta.url);
-  const replacement=join(root,'replacement.md');
-  writeFileSync(replacement,readFileSync(fixture,'utf8').replace(/ghp_\w+/, 'gh'+'p_'+ 'z'.repeat(36)));
-  writeFileSync(join(bin, 'docker'), '#!/bin/bash\ncp .gitleaksignore "$CAPTURE"\n', { mode: 0o755 });
-  writeFileSync(join(root, '.gitleaksignore'), readFileSync(new URL('../.gitleaksignore', import.meta.url)));
+  writeFileSync(join(bin, 'git'), '#!/bin/bash\nif [[ "$1" != cat-file ]]; then echo "Unexpected Git operation: $1" >&2; exit 1; fi\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'docker'), '#!/bin/bash\nif [[ -e .gitleaksignore ]]; then exit 1; fi\nprintf "%s\\n" "$@" > "$CAPTURE"\n', { mode: 0o755 });
   const result = spawnSync('bash', ['--noprofile', '--norc', '-c', program], {
-    env: { PATH: bin + ':' + process.env.PATH, BASE_SHA: 'a'.repeat(40), HEAD_SHA: commit, FAKE_COMMIT: commit, CHANGED_COMMIT:'c'.repeat(40), FIXTURE_FILE:fixture.pathname, REPLACEMENT_FILE:replacement, GITHUB_WORKSPACE: root, CAPTURE: join(root, 'captured') },
+    env: { PATH: bin + ':' + process.env.PATH, BASE_SHA: base, HEAD_SHA: commit, GITHUB_WORKSPACE: root, CAPTURE: join(root, 'captured') },
     cwd: root, encoding: 'utf8', timeout: 5000,
   });
   assert.equal(result.status, 0, result.stderr);
-  const ignored=readFileSync(join(root,'captured'),'utf8');
-  assert.ok(ignored.includes(commit + ':scripts/fixtures/live-agent-credential/system_prompt.md:github-pat:12'));
-  assert.ok(!ignored.includes('c'.repeat(40)+':scripts/fixtures/live-agent-credential/system_prompt.md:github-pat:12'),'a changed credential at the same location must never be exempt');
+  assert.equal(result.stderr, '', 'the scan must not inspect or exempt credential fixtures');
+  const args = readFileSync(join(root, 'captured'), 'utf8').trim().split('\n');
+  assert.deepEqual(args.slice(-3), ['git', '--redact=100', '--log-opts=--full-history --diff-merges=first-parent ' +
+    (base === '0'.repeat(40) ? commit : base + '..' + commit)]);
+});
+
+test('gitleaks classifies the generated prompt as github-pat', {
+  skip: !process.env.LIVE_AGENT_GITLEAKS && 'Set LIVE_AGENT_GITLEAKS to an offline gitleaks executable for verification',
+}, () => {
+  assert.equal(typeof cases.credentialPrompt, 'function', 'credential prompts must be generated at runtime');
+  const clean = readFileSync(new URL('./fixtures/live-agent/system_prompt.md', import.meta.url), 'utf8');
+  const scan = input => spawnSync(process.env.LIVE_AGENT_GITLEAKS, [
+    'stdin', '--no-banner', '--redact=100', '--report-format=json', '--report-path=-',
+  ], { input, encoding: 'utf8', timeout: 15000 });
+  const result = scan(cases.credentialPrompt(clean));
+  assert.equal(result.status, 1, result.stderr);
+  const findings = JSON.parse(result.stdout);
+  assert.deepEqual(findings.map(f => f.RuleID), ['github-pat']);
+  assert.equal(findings[0].StartLine, 12);
+  const control = scan(clean);
+  assert.equal(control.status, 0, control.stderr);
+  assert.deepEqual(JSON.parse(control.stdout), []);
 });

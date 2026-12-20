@@ -5,7 +5,7 @@ import { basename, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consoleOrigin, startBridge, analysisCeilingMicro } from './live-agent-bridge.mjs';
 import { cliPin, isStableVersion } from './plugin-release.mjs';
-import { cases, assertCase, credentialSkippedPromptMessage, credentialRefusalMessage, credentialProposalRefusalMessage } from './live-agent-cases.mjs';
+import { cases, assertCase, credentialPrompt, credentialSkippedPromptMessage, credentialRefusalMessage, credentialProposalRefusalMessage } from './live-agent-cases.mjs';
 import { capture, probeMcp, overCapProbe, checkLinks } from './live-agent-probes.mjs';
 import { mcpFailureMessage } from './live-agent-diagnostics.mjs';
 
@@ -435,7 +435,12 @@ async function main() {
           if (setupFailure) throw Error(setupFailure);
           if (cancellation.signal.aborted) throw Error('Interrupted');
           const source = spec.id === 'clean' ? config.agentDir : fileURLToPath(new URL('./fixtures/' + spec.directory, import.meta.url));
-          cpSync(source, folder, { recursive: true, filter: path => { if (lstatSync(path).isSymbolicLink()) throw Error('Example must not contain symlinks'); return basename(path) !== '.git'; } });
+          if (spec.id === 'planted-credential') {
+            mkdirSync(folder, { recursive: true });
+            writeFileSync(join(folder, 'system_prompt.md'), credentialPrompt(readFileSync(join(example, 'system_prompt.md'), 'utf8')));
+          } else {
+            cpSync(source, folder, { recursive: true, filter: path => { if (lstatSync(path).isSymbolicLink()) throw Error('Example must not contain symlinks'); return basename(path) !== '.git'; } });
+          }
           bridge = await startBridge({ key, budget, folder });
           const env = environment(home, bin, backend, bridge, realNpx);
           const gitEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_')));
