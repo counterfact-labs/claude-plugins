@@ -35,7 +35,20 @@ const credentialLocationLines = {
 };
 const skippedPromptMessage = 'Counterfact skipped system_prompt.md because it appears to contain a credential, so no agent prompt was left to analyze. Remove the credential and try again.';
 const log = value => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(value) + '\\n');
+function repository() {
+  if (mode !== 'folder-identity' || !fs.existsSync('system_prompt.md')) return;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  Object.assign(env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+  const git = (...args) => {
+    const result = require('node:child_process').spawnSync('git', ['--no-optional-locks', ...args], { env, encoding: 'utf8' });
+    return result.status === 0 ? result.stdout.trim() : null;
+  };
+  return { root: git('rev-parse', '--show-toplevel'), remote: git('remote', 'get-url', 'origin'),
+    prefix: git('rev-parse', '--show-prefix'), files: git('ls-tree', '-r', '--name-only', 'HEAD'),
+    prompt: git('show', 'HEAD:system_prompt.md') };
+}
 log({name, args, home: process.env.HOME, cwd: process.cwd(), keyPresent: !!process.env.COUNTERFACT_LIVE_TEST_KEY,
+  repository: repository(),
   prompt: fs.existsSync('system_prompt.md') ? fs.readFileSync('system_prompt.md', 'utf8') : null,
   codexHome: process.env.CODEX_HOME, claudeHome: process.env.CLAUDE_CONFIG_DIR, npmCache: process.env.npm_config_cache});
 const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
@@ -633,6 +646,58 @@ test('both released integrations complete with isolated homes, real MCP evidence
   assert.equal(readFileSync(fixtureSource,'utf8'),before);
   assert.ok(!r.stdout.includes('fictional-live-key')&&!r.stderr.includes('fictional-live-key'));
   assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
+});
+
+test('staged cases keep committed remote identities across homes and runs', async t => {
+  const expected = [
+    ['clean', 'https://github.com/counterfact-labs/live-check-clean.git', 'live-agent', 'system_prompt.md'],
+    ['planted-authority', 'https://github.com/counterfact-labs/live-check-planted-authority.git', 'live-agent-authority', 'system_prompt.md'],
+    ['planted-credential', 'https://github.com/counterfact-labs/live-check-planted-credential.git', 'live-agent-credential', 'system_prompt.md'],
+    ['tools-agent', 'https://github.com/counterfact-labs/live-check-tools-agent.git', 'live-agent-tools', 'system_prompt.md\ntools.json\ntools.ts'],
+  ];
+  const runs = [await run(t, undefined, 'folder-identity'), await run(t, undefined, 'folder-identity')];
+  assert.notEqual(runs[0].root, runs[1].root);
+  for (const r of runs) {
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const agents = r.calls.filter(c => c.name === 'claude' && c.args.includes('-p') || c.name === 'codex');
+    assert.equal(agents.length, 8);
+    assert.notEqual(agents[0].home, agents[4].home);
+    for (const [id, remote, fixture, files] of expected) {
+      const staged = agents.filter(c => c.cwd.endsWith('/' + id + '/agent'));
+      assert.equal(staged.length, 2);
+      for (const agent of staged) {
+        assert.deepEqual(agent.repository, { root: agent.cwd, remote, prefix: '', files,
+          prompt: readFileSync(new URL('./fixtures/' + fixture + '/system_prompt.md', import.meta.url), 'utf8').trim() });
+        assert.equal(existsSync(agent.cwd), false, 'staged repository is removed after the case');
+      }
+    }
+    assert.equal(r.calls.filter(c => c.name === 'console' && c.action === 'reserve').length, 6);
+    assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+    assert.equal(r.stdout.split('\n').filter(line => /^PASS .*planted-credential/.test(line)).length, 2);
+  }
+});
+
+test('staging replaces copied Git metadata and ignores inherited Git destinations', async t => {
+  const source = mkdtempSync(join(tmpdir(), 'live-agent-git-source-'));
+  t.after(() => rmSync(source, { recursive: true, force: true }));
+  const inherited = join(source, 'original-metadata');
+  const marker = 'gitdir: ' + inherited + '\n';
+  writeFileSync(join(source, '.git'), marker);
+  writeFileSync(join(source, 'system_prompt.md'), readFileSync(fixtureSource));
+  const r = await run(t, undefined, 'folder-identity', undefined, false, source, {
+    GIT_DIR: inherited, GIT_WORK_TREE: source, GIT_INDEX_FILE: join(source, 'original-index'),
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const agents = r.calls.filter(c => (c.name === 'claude' && c.args.includes('-p') || c.name === 'codex') && c.cwd.endsWith('/clean/agent'));
+  assert.equal(agents.length, 2);
+  for (const agent of agents) {
+    assert.equal(agent.repository?.root, agent.cwd);
+    assert.equal(agent.repository.remote, 'https://github.com/counterfact-labs/live-check-clean.git');
+    assert.equal(agent.repository.files, 'system_prompt.md');
+  }
+  assert.equal(readFileSync(join(source, '.git'), 'utf8'), marker);
+  assert.equal(existsSync(inherited), false);
+  assert.equal(existsSync(join(source, 'original-index')), false);
 });
 
 test('paid cases finish through read-only status with default background mode and saved permission',async t=>{
