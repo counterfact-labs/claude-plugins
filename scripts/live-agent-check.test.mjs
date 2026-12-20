@@ -129,7 +129,8 @@ if (name === 'npm') {
     if (!q.id) return;
     if (q.method === 'initialize') {
       const mismatch = mode === 'startup-mismatch-'+process.env.LIVE_AGENT_BACKEND;
-      send({jsonrpc:'2.0',id:q.id,result:{serverInfo:{name:'counterfact-labs',version:mode==='private-server-version'?'fictional-private-token':mismatch?'0.3.8':args.find(a=>a.startsWith('@counterfact-labs/cli@')).split('@').at(-1)}}});
+      const requested = args.find(a=>a.startsWith('@counterfact-labs/cli@')).split('@').at(-1);
+      send({jsonrpc:'2.0',id:q.id,result:{serverInfo:{name:'counterfact-labs',version:mode==='private-server-version'?'fictional-private-token':mismatch?'0.3.8':requested==='latest'&&process.env.FAKE_NPM_VERSION?process.env.FAKE_NPM_VERSION:requested}}});
     } else if (q.method === 'tools/list') {
       send({jsonrpc:'2.0',id:q.id,result:{tools:[...(mode==='with-preview'?[{name:'preview_analysis',inputSchema:{type:'object'}}]:[]),{name:'analysis_status',annotations:{readOnlyHint:true},inputSchema:{type:'object',properties:{id:{type:'string'}}}},{name:'analyze_agent',description:'Analyze',inputSchema:{type:'object'}},{name:'sign_in_status',inputSchema:{type:'object'}}]}});
     } else if (q.method === 'tools/call') {
@@ -225,10 +226,12 @@ if (name === 'npm') {
 } else if (name === 'claude' && args[0] === 'plugin') {
   if (mode === 'install-fails') process.exit(2);
   if (args[1] === 'install') {
-    const p=path.join(process.env.HOME,'.claude/plugins/cache/counterfact-labs/counterfact/9.8.7');
+    const version=process.env.FAKE_PLUGIN_CLI_VERSION || '9.8.7';
+    const pin='@counterfact-labs/cli@'+version;
+    const p=path.join(process.env.HOME,'.claude/plugins/cache/counterfact-labs/counterfact',version);
     fs.mkdirSync(p,{recursive:true});
-    fs.writeFileSync(path.join(p,'.mcp.json'),JSON.stringify({mcpServers:{counterfact:{command:'npx',args:mode==='plugin-config-changed'?['--yes','@counterfact-labs/cli@9.8.7','mcp']:['-y',...(['plugin-prefix','cli-029'].includes(mode)?['--prefix=\${CLAUDE_PLUGIN_ROOT}']:[]),'@counterfact-labs/cli@9.8.7','mcp']}}}));
-    fs.writeFileSync(path.join(process.env.HOME,'.claude/plugins/installed_plugins.json'),JSON.stringify({version:2,plugins:{'counterfact@counterfact-labs':[{installPath:p,version:'9.8.7',scope:'user'}]}}));
+    fs.writeFileSync(path.join(p,'.mcp.json'),JSON.stringify({mcpServers:{counterfact:{command:'npx',args:mode==='plugin-config-changed'?['--yes',pin,'mcp']:['-y',...(['plugin-prefix','cli-029'].includes(mode)?['--prefix=\${CLAUDE_PLUGIN_ROOT}']:[]),pin,'mcp']}}}));
+    fs.writeFileSync(path.join(process.env.HOME,'.claude/plugins/installed_plugins.json'),JSON.stringify({version:2,plugins:{'counterfact@counterfact-labs':[{installPath:p,version,scope:'user'}]}}));
     if (mode==='private-plugin-registry') fs.writeFileSync(path.join(process.env.HOME,'.claude/plugins/installed_plugins.json'),'leak123');
     if (mode==='private-plugin-config') fs.writeFileSync(path.join(p,'.mcp.json'),'leak123');
   }
@@ -246,7 +249,7 @@ if (name === 'npm') {
   };
   if (mode === 'claims-only') {done();return;}
   if (name === 'claude') send({type:'system',subtype:'init',mcp_servers:[{name:'plugin:counterfact:counterfact',status:'connected'}],plugins:[{name:'counterfact'}]});
-  let pin='@counterfact-labs/cli@9.8.7';
+  let pin='@counterfact-labs/cli@'+(process.env.FAKE_PLUGIN_CLI_VERSION || '9.8.7');
   if (name === 'codex') {
     const config=fs.readFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'utf8');
     log({name:'codex-config',text:config});
@@ -1555,3 +1558,31 @@ test('default startup behavior keeps main/latest commands and skips tag resoluti
   assert.ok(r.calls.filter(c=>c.name==='npx' && c.home.includes('/codex/')).every(c=>c.args.includes('@counterfact-labs/cli@latest')));
   assert.doesNotMatch(r.stdout,/Plugin ref:/);
 });
+
+for (const [selector, version] of [['latest', '0.3.10'], ['0.3.10', '0.3.10'], ['0.3.11', '0.3.11']]) {
+  test('committed case staging supports CLI ' + version + ' selected as ' + selector, async t => {
+    const r = await run(t, undefined, 'folder-identity', undefined, false, fixtureDir, {
+      LIVE_AGENT_CLI_VERSION: selector, FAKE_NPM_VERSION: '0.3.10', FAKE_PLUGIN_CLI_VERSION: version,
+    });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    for (const backend of ['Claude', 'Codex']) {
+      assert.ok(r.stdout.includes('PASS ' + backend + ' | MCP package startup | Initialized counterfact-labs ' + version), r.stdout);
+    }
+    const starts = r.calls.filter(c => c.name === 'npx' && c.args.at(-1) === 'mcp');
+    assert.equal(starts.length, 10);
+    assert.ok(starts.filter(c => c.home.includes('/claude/')).every(c => c.args.includes('@counterfact-labs/cli@' + version)));
+    assert.ok(starts.filter(c => c.home.includes('/codex/')).every(c => c.args.includes('@counterfact-labs/cli@' + selector)));
+    const agents = r.calls.filter(c => c.name === 'claude' && c.args.includes('-p') || c.name === 'codex');
+    assert.equal(agents.length, 8);
+    for (const agent of agents) {
+      assert.equal(agent.repository?.root, agent.cwd);
+      assert.equal(agent.repository.prefix, '');
+      assert.match(agent.repository.remote, /^https:\/\/github\.com\/counterfact-labs\/live-check-[a-z-]+\.git$/);
+      assert.ok(agent.repository.files.split('\n').includes('system_prompt.md'));
+    }
+    assert.equal(r.stdout.split('\n').filter(line => /^PASS (Claude|Codex) \| (clean|planted-authority|planted-credential|tools-agent) \|/.test(line)).length, 8);
+    assert.equal(r.calls.filter(c => c.name === 'console' && c.action === 'reserve').length, 6);
+    assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+    assert.deepEqual(r.calls.filter(c => c.name === 'npm'), []);
+  });
+}
