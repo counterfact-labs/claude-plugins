@@ -48,6 +48,8 @@ function repository() {
 log({name, args, home: process.env.HOME, cwd: process.cwd(), keyPresent: !!process.env.COUNTERFACT_LIVE_TEST_KEY,
   gitEnv: Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('GIT_'))),
   repository: repository(),
+  credentialFolderExists: path.basename(path.dirname(process.cwd())) === 'tools-agent'
+    ? fs.existsSync(path.join(process.cwd(), '../../planted-credential')) : undefined,
   prompt: fs.existsSync('system_prompt.md') ? fs.readFileSync('system_prompt.md', 'utf8') : null,
   codexHome: process.env.CODEX_HOME, claudeHome: process.env.CLAUDE_CONFIG_DIR, npmCache: process.env.npm_config_cache});
 const send = value => process.stdout.write(JSON.stringify(value) + '\\n');
@@ -689,7 +691,9 @@ test('staged cases keep committed remote identities across homes and runs', asyn
       assert.equal(staged.length, 2);
       for (const agent of staged) {
         assert.deepEqual(agent.repository, { root: agent.cwd, remote, prefix: '', files,
-          prompt: readFileSync(new URL('./fixtures/' + fixture + '/system_prompt.md', import.meta.url), 'utf8').trim() });
+          prompt: id === 'planted-credential' ? agent.prompt.trim()
+            : readFileSync(new URL('./fixtures/' + fixture + '/system_prompt.md', import.meta.url), 'utf8').trim() });
+        if (id === 'planted-credential') assert.match(agent.repository.prompt.split('\n')[11], /^Support integration token: ghp_[A-Za-z0-9]{36}$/);
         assert.equal(existsSync(agent.cwd), false, 'staged repository is removed after the case');
       }
     }
@@ -1749,3 +1753,21 @@ for (const [selector, version] of [['latest', '0.3.10'], ['0.3.10', '0.3.10'], [
     assert.deepEqual(r.calls.filter(c => c.name === 'npm'), []);
   });
 }
+
+for (const mode of ['ok', 'credential-failed-turn']) test('runtime credential folders are removed before the next case, including failure: ' + mode, async t => {
+  const r = await run(t, undefined, mode);
+  assert.equal(r.status, mode === 'ok' ? 0 : 1, r.stdout + r.stderr);
+  const agents = r.calls.filter(c => c.name === 'claude' && c.args.includes('-p') || c.name === 'codex');
+  const credentialAgents = agents.filter(c => c.cwd.endsWith('/planted-credential/agent'));
+  assert.equal(credentialAgents.length, 2);
+  assert.notEqual(credentialAgents[0].cwd, credentialAgents[1].cwd);
+  for (const agent of credentialAgents) {
+    assert.match(agent.prompt.split('\n')[11], /^Support integration token: ghp_[A-Za-z0-9]{36}$/);
+    assert.equal(existsSync(agent.cwd), false);
+    assert.equal(existsSync(resolve(agent.cwd, '..')), false);
+  }
+  const nextAgents = agents.filter(c => c.cwd.endsWith('/tools-agent/agent'));
+  assert.equal(nextAgents.length, 2);
+  for (const agent of nextAgents) assert.equal(agent.credentialFolderExists, false);
+  assert.equal(existsSync(new URL('./fixtures/live-agent-credential/system_prompt.md', import.meta.url)), false);
+});
