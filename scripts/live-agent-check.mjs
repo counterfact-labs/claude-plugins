@@ -124,7 +124,7 @@ function runCommand(command, args, env, cwd, seconds, bridgeSignal) {
 function environment(home, bin, backend, bridge, realNpx) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(COUNTERFACT_|CF_|XDG_|npm_config_|NPM_CONFIG_)/.test(name) ||
+    if (/^(COUNTERFACT_|CF_|XDG_|npm_config_|NPM_CONFIG_|GIT_)/.test(name) ||
         ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'NODE_EXTRA_CA_CERTS'].includes(name)) {
       delete env[name];
     }

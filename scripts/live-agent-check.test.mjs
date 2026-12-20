@@ -37,10 +37,8 @@ const skippedPromptMessage = 'Counterfact skipped system_prompt.md because it ap
 const log = value => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(value) + '\\n');
 function repository() {
   if (mode !== 'folder-identity' || !fs.existsSync('system_prompt.md')) return;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
-  Object.assign(env, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
   const git = (...args) => {
-    const result = require('node:child_process').spawnSync('git', ['--no-optional-locks', ...args], { env, encoding: 'utf8' });
+    const result = require('node:child_process').spawnSync('git', ['--no-optional-locks', ...args], { encoding: 'utf8' });
     return result.status === 0 ? result.stdout.trim() : null;
   };
   return { root: git('rev-parse', '--show-toplevel'), remote: git('remote', 'get-url', 'origin'),
@@ -48,6 +46,7 @@ function repository() {
     prompt: git('show', 'HEAD:system_prompt.md') };
 }
 log({name, args, home: process.env.HOME, cwd: process.cwd(), keyPresent: !!process.env.COUNTERFACT_LIVE_TEST_KEY,
+  gitEnv: Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('GIT_'))),
   repository: repository(),
   prompt: fs.existsSync('system_prompt.md') ? fs.readFileSync('system_prompt.md', 'utf8') : null,
   codexHome: process.env.CODEX_HOME, claudeHome: process.env.CLAUDE_CONFIG_DIR, npmCache: process.env.npm_config_cache});
@@ -695,8 +694,18 @@ test('staging replaces copied Git metadata and ignores inherited Git destination
   writeFileSync(join(source, 'system_prompt.md'), readFileSync(fixtureSource));
   const r = await run(t, undefined, 'folder-identity', undefined, false, source, {
     GIT_DIR: inherited, GIT_WORK_TREE: source, GIT_INDEX_FILE: join(source, 'original-index'),
+    GIT_COMMON_DIR: inherited, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'remote.origin.url',
+    GIT_CONFIG_VALUE_0: 'https://github.com/example/inherited.git',
+    GIT_CONFIG_GLOBAL: join(source, 'original-gitconfig'), GIT_CONFIG_NOSYSTEM: '0',
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
+  const children = r.calls.filter(c => ['claude', 'codex', 'npx'].includes(c.name));
+  assert.equal(children.filter(c => c.name === 'claude' && c.args.includes('-p') || c.name === 'codex').length, 8);
+  assert.equal(children.filter(c => c.name === 'npx' && c.args.at(-1) === 'mcp').length, 10);
+  for (const child of children) {
+    assert.deepEqual(child.gitEnv, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      child.name + ' ' + child.args.join(' '));
+  }
   const agents = r.calls.filter(c => (c.name === 'claude' && c.args.includes('-p') || c.name === 'codex') && c.cwd.endsWith('/clean/agent'));
   assert.equal(agents.length, 2);
   for (const agent of agents) {
