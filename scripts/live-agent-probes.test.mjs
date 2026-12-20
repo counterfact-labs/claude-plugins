@@ -31,6 +31,16 @@ test('beta over-cap skip still requires a released hold and no model work', asyn
   assert.equal(result.pass, false);
   assert.doesNotMatch(result.reason, /SKIP/);
 });
+test('run-based over-cap skip requires a released hold and no model work', async () => {
+  for (const safe of [true, false]) {
+    const result = await cap({ runBased: () => true, safe: () => safe, run: async args => {
+      if (args.includes('--help')) return run(args);
+      throw Error('Probe interrupted');
+    } });
+    assert.equal(result.pass, safe);
+    assert.match(result.reason, safe ? /SKIP: run-based reservation; over-cap refusal not applicable/ : /did not safely release/);
+  }
+});
 test('public links follow redirects, report setup 404 as not yet live, and fail other broken links', async () => {
   assert.equal(typeof probes.checkLinks, 'function', 'public link probe must exist');
   const calls = [];

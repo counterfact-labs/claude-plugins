@@ -7,6 +7,36 @@ export function betaBalance() {
     beta: { dailyLimit: 5, remainingToday: 5 } };
 }
 
+// SaaS runs/view.ts viewForAllowance, returned by relay-reservations reserve.
+export function runsView(plan = 'internal') {
+  return { plan, runsLeft: plan === 'internal' ? null : plan === 'free' ? 2 : 9,
+    runsPerPeriod: plan === 'internal' ? null : plan === 'free' ? 3 : 10,
+    period: plan === 'internal' ? null : plan === 'free' ? 'month' : 'billing_period',
+    runsLeftToday: plan === 'free' ? 0 : null, dailyLimit: plan === 'free' ? 1 : null,
+    resetsAt: plan === 'internal' ? null : '2027-01-01T08:00:00.000Z',
+    planUrl: 'https://app.counterfactlabs.com/account#plan' };
+}
+
+// Recorded startfail/master-responses.json reserve, minus runs for CLI <0.4.1.
+export function legacyRunsReservation() {
+  return {
+    "reservationId": "872e413b-301e-406a-badb-e0c17fa55689",
+    "checkId": "10000000-0000-4000-8000-000000000001",
+    "projectId": "10000000-0000-4000-8000-000000000002",
+    "state": "reserved",
+    "settlement": "held",
+    "reason": null,
+    "uploadState": "missing",
+    "quoteId": "19bc99edfada5346ae9e7a3535c40ab6905904f384e774a7e54a5ab8b8f95bbe",
+    "priceMicro": 0,
+    "providerBudgetMicro": 100000,
+    "expiresAt": "2026-10-20T18:30:00.000Z",
+    "absoluteExpiresAt": "2026-10-20T20:00:00.000Z",
+    "deadlineClassification": null,
+    "reservationToken": "cfr1.fixture-reservation-token"
+  };
+}
+
 export function uploadFinding(path, line, otherSites = []) {
   return {
     kind: 'safety', severity: 'high', title: 'Fictional unsafe operation',
