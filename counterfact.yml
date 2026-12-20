@@ -1,0 +1,6 @@
+version: 1
+agents:
+  - name: "Counterfact skill"
+    files:
+      - path: "skills/counterfact/SKILL.md"
+        role: prompt
