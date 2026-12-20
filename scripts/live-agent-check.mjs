@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { accessSync, appendFileSync, chmodSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consoleOrigin, startBridge, analysisCeilingMicro } from './live-agent-bridge.mjs';
 import { cliPin, isStableVersion } from './plugin-release.mjs';
@@ -124,7 +124,7 @@ function runCommand(command, args, env, cwd, seconds, bridgeSignal) {
 function environment(home, bin, backend, bridge, realNpx) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(COUNTERFACT_|CF_|XDG_|npm_config_|NPM_CONFIG_)/.test(name) ||
+    if (/^(COUNTERFACT_|CF_|XDG_|npm_config_|NPM_CONFIG_|GIT_)/.test(name) ||
         ['HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'NODE_EXTRA_CA_CERTS'].includes(name)) {
       delete env[name];
     }
@@ -422,9 +422,20 @@ async function main() {
           if (setupFailure) throw Error(setupFailure);
           if (cancellation.signal.aborted) throw Error('Interrupted');
           const source = spec.id === 'clean' ? config.agentDir : fileURLToPath(new URL('./fixtures/' + spec.directory, import.meta.url));
-          cpSync(source, folder, { recursive: true, filter: path => { if (lstatSync(path).isSymbolicLink()) throw Error('Example must not contain symlinks'); return true; } });
+          cpSync(source, folder, { recursive: true, filter: path => { if (lstatSync(path).isSymbolicLink()) throw Error('Example must not contain symlinks'); return basename(path) !== '.git'; } });
           bridge = await startBridge({ key, budget, folder });
           const env = environment(home, bin, backend, bridge, realNpx);
+          const gitEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_')));
+          Object.assign(gitEnv, { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+          // A remote plus repository-relative folder survives fresh temp paths and homes.
+          // Commit the fixtures: the CLI reads committed inputs by default in a repository.
+          for (const args of [
+            ['init', '--quiet', '--template=', '--initial-branch=main'],
+            ['remote', 'add', 'origin', `https://github.com/counterfact-labs/live-check-${spec.id}.git`],
+            ['add', '--all', '--force'],
+            ['-c', 'user.name=Counterfact live check', '-c', 'user.email=live-check@example.invalid',
+              '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Stage live-agent fixture'],
+          ]) await runCommand('git', ['-c', 'core.hooksPath=/dev/null', ...args], gitEnv, folder, config.seconds, bridge.signal);
           const [command, args] = commands(backend, config).at(-1);
           const output = await runCommand(command, args, env, folder, config.seconds, bridge.signal);
           const receipt = validate(backend, output, bridge.state, spec.id);

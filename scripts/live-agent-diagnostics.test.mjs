@@ -24,7 +24,19 @@ const contractReasons = [
   'results_discarded', 'results_kept', 'folder_busy', 'completion_settings_mismatch',
   'no_agent', 'choose_agent', 'choose_scope', 'relay_frame_too_large',
   'model_answer_invalid',
+  // Public folder-identity refusals in CLI 0.3.11 contract/cli-refusals.ts.
+  'project_identity_required', 'project_identity_not_eligible', 'project_identity_claimed',
 ];
+
+for (const code of ['project_identity_required', 'project_identity_not_eligible', 'project_identity_claimed']) {
+  test('identity refusal reports ' + code + ' from MCP and HTTP 409 without private details', () => {
+    assert.equal(mcpFailureMessage({ reason: code, exitCode: 1, text: 'private-diagnostic', folder: '/private/folder' }),
+      `MCP analysis did not complete successfully (reason: ${code}; exitCode: 1)`);
+    assert.equal(consoleRefusal('/api/cli/relay-reservations', 'create', { status: 409,
+      value: { code, error: 'private-diagnostic', projectId: 'private-project' } }),
+    `console refusal: ${code} (HTTP 409; relay-reservations/create)`);
+  });
+}
 
 for (const [code, explanation] of [
   ['beta_daily_limit', 'Beta daily limit reached for the live-check account'],
