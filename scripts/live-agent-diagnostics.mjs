@@ -1,5 +1,6 @@
 // Public reason contracts from counterfact-local contract/cli-refusals.ts,
-// CLI 0.3.2 and origin/main. Syntax alone is unsafe: a token can be an identifier.
+// CLI 0.3.2+, including the folder-identity codes in CLI 0.3.11.
+// Syntax alone is unsafe: a token can be an identifier.
 // Unknown future codes stay unavailable until reviewed; never fall back to text.
 const reasons = new Set([
   'beta_daily_limit', 'beta_capacity_used',
@@ -21,6 +22,7 @@ const reasons = new Set([
   'relay_frame_too_large', 'model_answer_invalid', 'relay_protocol_invalid',
   'reservation', 'leak_refused', 'results_kept', 'preview_unreadable',
   'preview_outdated', 'cli_version_too_old',
+  'project_identity_required', 'project_identity_not_eligible', 'project_identity_claimed',
 ]);
 const reasonCode = value => reasons.has(value) ? value : 'not_reported';
 // Public result kinds from counterfact-local contracts/agent-choice.ts.

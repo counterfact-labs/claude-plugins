@@ -437,10 +437,16 @@ for (const [mode, code, failure] of [
   }
   assert.equal(r.calls.filter(c => c.name === 'model-work').length, 1);
 });
-for (const [raw, expected] of [['repeat_too_soon','repeat_too_soon'], ['relay_unreachable','relay_unreachable'], ['fictional_provider_secret','not_reported'], ['low_balance\nFAKE_ROW','not_reported']]) test('records only known structured MCP refusal codes: '+JSON.stringify(raw), async t => {
+for (const [raw, expected] of [
+  ['repeat_too_soon','repeat_too_soon'], ['relay_unreachable','relay_unreachable'],
+  ['project_identity_required','project_identity_required'],
+  ['project_identity_not_eligible','project_identity_not_eligible'],
+  ['project_identity_claimed','project_identity_claimed'],
+  ['fictional_provider_secret','not_reported'], ['low_balance\nFAKE_ROW','not_reported'],
+]) test('records only known structured MCP refusal codes: '+JSON.stringify(raw), async t => {
   const r = await run(t, undefined, 'mcp-refusal-'+raw);
   assert.equal(r.status, 1, r.stdout+r.stderr);
-  for (const output of [r.stdout, readFileSync(join(r.root, 'summary.md'), 'utf8')]) {
+  for (const output of [r.stdout, readFileSync(join(r.root, 'summary.md'), 'utf8'), readFileSync(join(r.root, 'rows.txt'), 'utf8')]) {
     const row = output.split('\n').find(line => line.includes('Claude | planted-authority |'));
     assert.ok(row.includes('MCP analysis did not complete successfully (reason: '+expected+'; exitCode: 1)'), row);
     assert.doesNotMatch(output, /fictional_provider_secret|FAKE_ROW|fictional-private-diagnostic|fictional-provider-key|fictional-live-key|console refusal:/);
