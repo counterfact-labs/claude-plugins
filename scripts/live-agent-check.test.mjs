@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { startBridge } from './live-agent-bridge.mjs';
-import { uploadFinding, uploadPayload, betaBalance } from './live-agent-test-fixtures.mjs';
+import { uploadFinding, uploadPayload, betaBalance, runsView, legacyRunsReservation } from './live-agent-test-fixtures.mjs';
 import { credentialRefusalMessage, credentialProposalRefusalMessage } from './live-agent-cases.mjs';
 
 const script = fileURLToPath(new URL('./live-agent-check.mjs', import.meta.url));
@@ -111,7 +111,7 @@ if (name === 'npm') {
         if(mode==='cap-unsafe')await call('checks/local',{reservationId:created.reservationId});
         // A real beta CLI would continue past the cap and reject the fake token.
         // Keep the child alive to prove the bridge stops it after releasing.
-        if(mode.startsWith('cap-beta')) { await new Promise(()=>{}); return; }
+        if(mode.startsWith('cap-beta') || mode.startsWith('cap-runs') || mode.startsWith('cap-legacy-runs')) { await new Promise(()=>{}); return; }
         await call('relay-reservations',{action:'fail',reservationId:created.reservationId});
         finish();
       })().catch(()=>{console.error('Cap probe transport failed');process.exitCode=1;});
@@ -299,6 +299,8 @@ import { appendFileSync } from 'node:fs';
 const original=globalThis.fetch;
 const reserveReply=${reserveReply.toString()};
 const betaBalance=${betaBalance.toString()};
+const runsView=${runsView.toString()};
+const legacyRunsReservation=${legacyRunsReservation.toString()};
 let count=0;
 globalThis.fetch=async (input,options={})=>{
   const url=String(input);
@@ -328,12 +330,22 @@ globalThis.fetch=async (input,options={})=>{
   else if(body.action==='reserve') {
     const mode=process.env.FAKE_MODE;
     result=reserveReply({reservationId:body.reservationId,checkId:'check-'+count,
-      priceMicro:['unpriced-plan','unknown-price','invalid-release-network'].includes(mode)?null:['free-personal','beta-bad-settlement','zero-unmarked'].includes(mode)||mode.startsWith('cap-beta')?0:mode==='priced-personal'?1990000:mode==='over-cap'||mode.startsWith('refused-')?6000000:mode==='total-cap'?4000000:1000000,
+      priceMicro:['unpriced-plan','unknown-price','invalid-release-network'].includes(mode)?null:['free-personal','beta-bad-settlement'].includes(mode)||mode.startsWith('cap-beta')?0:mode==='priced-personal'?1990000:mode==='over-cap'||mode.startsWith('refused-')?6000000:mode==='total-cap'?4000000:1000000,
       providerBudgetMicro:['unknown-price','invalid-release-network'].includes(mode)?null:mode==='free-personal'||mode==='priced-personal'?25000000:2000000});
+    if(['free-personal','beta-bad-settlement'].includes(mode)||mode.startsWith('cap-beta')) {
+      result.free = true; result.beta = {dailyLimit:5,remainingToday:5};
+    }
+    if(mode.startsWith('legacy-runs') || mode.startsWith('cap-legacy-runs')) {
+      result = {...legacyRunsReservation(), reservationId:body.reservationId, checkId:'check-'+count, projectId:'project-1'};
+    }
+    if(mode.startsWith('runs-') || mode.startsWith('cap-runs')) {
+      result.runs = runsView(mode === 'runs-free' ? 'free' : mode === 'runs-paid' ? 'paid' : 'internal');
+      result.priceMicro = mode.includes('null-price') ? null : mode.includes('missing-price') ? undefined : mode === 'runs-priced' ? 1990000 : 0;
+    }
   }
   else if(body.action==='fail') {
     const mode=process.env.FAKE_MODE;
-    if(mode==='cap-beta-no-release')return Response.json({settlement:'held'});
+    if(mode==='cap-beta-no-release'||mode==='cap-runs-no-release'||mode==='cap-legacy-runs-no-release')return Response.json({settlement:'held'});
     if(mode.startsWith('refused-')||mode==='invalid-release-network'||mode.startsWith('cleanup-')) {
       // Delay the refusal so a report written before cleanup completes loses it.
       await new Promise(resolve=>setTimeout(resolve,mode==='refused-slow-network'?1300:150));
@@ -344,7 +356,7 @@ globalThis.fetch=async (input,options={})=>{
     }
     result={reservationId:body.reservationId,state:'closed',settlement:'released'};
   }
-  else if(url.endsWith('/checks/local'))result={checkId:body.checkId,projectId:body.projectId,analysisId:'analysis-1',findingIds:process.env.FAKE_MODE==='dropped-findings'?[]:(body.findings??[]).map((_,i)=>'finding-'+i),settlement:['background-not-charged','beta-bad-settlement'].includes(process.env.FAKE_MODE)?'released':'charged'};
+  else if(url.endsWith('/checks/local'))result={checkId:body.checkId,projectId:body.projectId,analysisId:'analysis-1',findingIds:process.env.FAKE_MODE==='dropped-findings'?[]:(body.findings??[]).map((_,i)=>'finding-'+i),settlement:['background-not-charged','beta-bad-settlement'].includes(process.env.FAKE_MODE)||process.env.FAKE_MODE.startsWith('runs-bad-settlement')?'released':process.env.FAKE_MODE.startsWith('legacy-runs-settlement-')?process.env.FAKE_MODE.slice('legacy-runs-settlement-'.length):'charged'};
   else result={mode:'local',minimumLocalCliVersion:'0.2.9'};
   return Response.json(result);
 };
@@ -622,11 +634,13 @@ test('check describes published installs, both prompts, isolation and cost gate 
   for(const pattern of [/claude plugin marketplace add.*main/,/claude plugin install counterfact@counterfact-labs/,/claude -p/,/codex exec/,/@counterfact-labs\/cli@latest/,/2\.50/,/--confirm-paid/,/COUNTERFACT_LIVE_TEST_KEY/,/scripts\/fixtures\/live-agent/,/No network/])assert.match(r.stdout,pattern);
 });
 
-test('preview explains Codex MCP approval and the priceMicro gate',async t=>{
+test('preview explains Codex MCP approval and both reservation gates',async t=>{
   const r=await run(t,['check'],'ok','');
   assert.equal(r.status,0,r.stderr);assert.deepEqual(r.calls,[]);
   assert.match(r.stdout,/Codex config:.*approval_policy=never.*default_tools_approval_mode=approve/);
-  assert.match(r.stdout,/Withhold each reservation capability until its priceMicro is a nonnegative safe integer and the combined price fits the cap; otherwise release the hold before model work\./);
+  assert.match(r.stdout,/A run-based reservation must be held and include a valid plan and run allowance\./);
+  assert.match(r.stdout,/Any returned priceMicro must be a nonnegative safe integer and fit both dollar caps; otherwise release the hold before model work\./);
+  assert.match(r.stdout,/Without a price, rely on the held run allowance and report the plan and available run counts\./);
   assert.doesNotMatch(r.stdout,/providerBudgetMicro|workspace allowance|provider budget/);
 });
 
@@ -836,12 +850,15 @@ test('null price with a valid provider budget fails as an unpriced test account 
 });
 
 test('six Personal prices fit the shared fifteen dollar cap regardless of provider budgets',async t=>{
-  const r=await run(t,undefined,'priced-personal');
-  assert.equal(r.status,0,r.stdout+r.stderr);
-  assert.match(r.stdout,/total Counterfact cap \$15\.00/);
-  assert.equal(r.stdout.match(/estimate \$1\.99; charged \(equals estimate\) \$1\.99/g)?.length,6);
-  assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
-  assert.doesNotMatch(r.stdout,/workspace allowance|provider budget/);
+  for (const mode of ['priced-personal', 'runs-priced']) {
+    const r=await run(t,undefined,mode);
+    assert.equal(r.status,0,r.stdout+r.stderr);
+    assert.match(r.stdout,/total Counterfact cap \$15\.00/);
+    assert.equal(r.stdout.match(/estimate \$1\.99; charged \(equals estimate\) \$1\.99/g)?.length,6);
+    assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
+    assert.doesNotMatch(r.stdout,/workspace allowance|provider budget/);
+    if (mode === 'runs-priced') assert.match(r.stdout, /internal plan; no run limit; estimate \$1\.99/);
+  }
 });
 
 test('beta-free Personal reservations run all six analyses and report free (beta)',async t=>{
@@ -854,12 +871,177 @@ test('beta-free Personal reservations run all six analyses and report free (beta
   assert.equal(r.calls.filter(c=>c.name==='model-work').length,6);
 });
 
-test('zero price without console beta metadata fails before model work',async t=>{
-  const r=await run(t,undefined,'zero-unmarked');
-  assert.equal(r.status,1,r.stdout+r.stderr);
-  assert.match(r.stdout,/Analysis reservation beta.*missing or invalid/);
-  assert.equal(r.calls.filter(c=>c.name==='model-work').length,0);
-  assert.equal(r.calls.filter(c=>c.name==='console'&&c.action==='fail').length,6);
+for (const [mode, description] of [
+  ['runs-internal', 'internal plan; no run limit'],
+  ['runs-null-price', 'internal plan; no run limit'],
+  ['runs-missing-price', 'internal plan; no run limit'],
+  ['runs-free', 'free plan; runs used 1; runs left 2 of 3'],
+  ['runs-paid', 'paid plan; runs used 1; runs left 9 of 10'],
+]) test('run-based analyses report their reservation and provider cost: '+mode, async t => {
+  const r = await run(t, ['run', '--confirm-paid', '--max-dollars', '0.000001'], mode);
+  assert.equal(r.status, 0, r.stdout+r.stderr);
+  for (const output of [r.stdout, readFileSync(join(r.root, 'summary.md'), 'utf8'), readFileSync(join(r.root, 'rows.txt'), 'utf8')]) {
+    assert.equal(output.split(description).length-1, 6, output);
+    assert.match(output, /internal plan; no run limit; provider \$0\.04|(?:free|paid) plan; runs used 1; runs left (?:2 of 3|9 of 10); provider \$0\.04/);
+    assert.doesNotMatch(output, /free \(beta\)|estimate \$0|charged \(equals estimate\)/);
+  }
+  assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+});
+
+test('run-based uploads still require a charged settlement with no dollar price', async t => {
+  for (const mode of ['runs-bad-settlement', 'runs-bad-settlement-null-price', 'runs-bad-settlement-missing-price']) {
+    const r = await run(t, undefined, mode);
+    assert.equal(r.status, 1, r.stdout+r.stderr);
+    assert.match(r.stdout, /Missing run-based settlement/);
+  }
+});
+
+test('run-based over-cap probe releases the hold and reports why dollar refusal does not apply', async t => {
+  for (const released of [true, false]) {
+    const r = await run(t, undefined, released ? 'cap-runs' : 'cap-runs-no-release');
+    assert.equal(r.status, released ? 0 : 1, r.stdout+r.stderr);
+    if (released) assert.match(r.stdout, /SKIP: run-based reservation; over-cap refusal not applicable/);
+    else {
+      assert.doesNotMatch(r.stdout, /SKIP: run-based reservation/);
+      assert.match(r.stdout, /Could not release refused reservation hold/);
+    }
+    assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+    assert.equal(r.calls.filter(c => c.name === 'console' && c.action === 'fail').length, released ? 2 : 4);
+  }
+});
+
+for (const [label, overrides, field] of [
+  ['invalid plan', { runs: { ...runsView(), plan: 'reply-value-must-stay-private' }, priceMicro: 0 }, 'runs'],
+  ['null runs', { runs: null, priceMicro: 0 }, 'runs'],
+  ['negative count', { runs: { ...runsView('free'), runsLeft: -1 }, priceMicro: 0 }, 'runs'],
+  ['fractional count', { runs: { ...runsView('paid'), runsLeft: 1.5 }, priceMicro: 0 }, 'runs'],
+  ['remaining above limit', { runs: { ...runsView('free'), runsLeft: 4 }, priceMicro: 0 }, 'runs'],
+  ['limited internal', { runs: { ...runsView(), runsPerPeriod: 3 }, priceMicro: 0 }, 'runs'],
+  ['unsafe daily count', { runs: { ...runsView('free'), runsLeftToday: 2 }, priceMicro: 0 }, 'runs'],
+  ['invalid price', { runs: runsView(), priceMicro: -1 }, 'priceMicro'],
+  ['wrong state', { runs: runsView(), priceMicro: 0, state: 'quoted' }, 'state'],
+  ['wrong settlement', { runs: runsView(), priceMicro: 0, settlement: 'released' }, 'settlement'],
+  ['wrong reservation', { runs: runsView(), priceMicro: 0, reservationId: 'other' }, 'reservationId'],
+  ['per-analysis cap', { runs: runsView(), priceMicro: 6000000 }, 'Per-analysis'],
+  ['total cap', { runs: runsView(), priceMicro: 4000000 }, 'Total analysis'],
+]) test('run-based reservation withholds capability and releases before failing: '+label, async t => {
+  const original = globalThis.fetch, budget = { used: 2000000, cap: label === 'per-analysis cap' ? 15000000 : 5000000 };
+  const bridge = await startBridge({ key: 'fictional-live-key', budget, folder: resolve(fixtureDir) });
+  t.after(() => bridge.close());
+  let released = false;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (!String(input).startsWith('https://app.counterfactlabs.com/')) return original(input, options);
+    const body = JSON.parse(options.body);
+    if (body.action === 'reserve') return Response.json(reserveReply(overrides));
+    assert.equal(body.action, 'fail');
+    assert.equal(bridge.signal.aborted, false);
+    released = true;
+    return Response.json({ settlement: 'released' });
+  });
+  const post = (path, body) => fetch(bridge.url+path, { method: 'POST', headers: { 'x-live-agent-token': bridge.token }, body: JSON.stringify(body) });
+  await post('/begin', { path: '.' });
+  const response = await post('/console/api/cli/relay-reservations', { action: 'reserve', reservationId: 'reservation-1' });
+  assert.equal(response.status, 403);
+  const reply = JSON.stringify(await response.json());
+  assert.match(reply, new RegExp(field));
+  assert.doesNotMatch(reply, /fictional-capability|reply-value-must-stay-private/);
+  assert.equal(released, true);
+  assert.equal(bridge.signal.aborted, true);
+  assert.equal(budget.used, 2000000);
+  assert.equal(bridge.state.reservations.size, 0);
+});
+
+for (const version of ['0.3.11', '0.4.0']) test('legacy run-based reply without counts completes for CLI '+version, async t => {
+  const r = await run(t, ['run', '--confirm-paid', '--max-dollars', '0.000001'], 'legacy-runs',
+    'fictional-live-key', false, fixtureDir, {LIVE_AGENT_CLI_VERSION:version});
+  assert.equal(r.status, 0, r.stdout+r.stderr);
+  for (const output of [r.stdout, readFileSync(join(r.root, 'summary.md'), 'utf8'), readFileSync(join(r.root, 'rows.txt'), 'utf8')]) {
+    assert.equal(output.split('run-based console; run counts not sent to this CLI; provider ').length-1, 6, output);
+    assert.match(output, /run-based console; run counts not sent to this CLI; provider \$0\.04/);
+    assert.match(output, /run-based console; run counts not sent to this CLI; provider not reported/);
+    assert.doesNotMatch(output, /free \(beta\)|estimate \$0|charged \(equals estimate\)|runs (?:left|used)/);
+  }
+  assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+});
+
+for (const settlement of ['released', 'held', 'unknown']) test('legacy run-based upload refuses settlement '+settlement, async t => {
+  const r = await run(t, undefined, 'legacy-runs-settlement-'+settlement);
+  assert.equal(r.status, 1, r.stdout+r.stderr);
+  assert.match(r.stdout, /Missing run-based settlement \(expected charged\)/);
+  assert.equal(r.calls.filter(c => c.name === 'console' && c.action === 'fail').length, settlement === 'released' ? 0 : 6,
+    'an upload that does not confirm settlement must leave its hold tracked for failure cleanup');
+});
+
+for (const released of [true, false]) test('legacy run-based cap probe requires hold release: '+released, async t => {
+  const r = await run(t, undefined, released ? 'cap-legacy-runs' : 'cap-legacy-runs-no-release');
+  assert.equal(r.status, released ? 0 : 1, r.stdout+r.stderr);
+  if (released) assert.match(r.stdout, /SKIP: run-based reservation; over-cap refusal not applicable/);
+  else {
+    assert.doesNotMatch(r.stdout, /SKIP: run-based reservation/);
+    assert.match(r.stdout, /Could not release refused reservation hold/);
+  }
+  assert.equal(r.calls.filter(c => c.name === 'model-work').length, 6);
+  assert.equal(r.calls.filter(c => c.name === 'console' && c.action === 'fail').length, released ? 2 : 4);
+});
+
+for (const releaseSettlement of ['released', 'held']) test('recorded legacy run-based hold cleanup requires release: '+releaseSettlement, async t => {
+  const original = globalThis.fetch, reservation = legacyRunsReservation(), budget = {used:0, cap:1};
+  const bridge = await startBridge({key:'fictional-live-key', budget, folder:resolve(fixtureDir)});
+  t.after(() => bridge.close());
+  const actions = [];
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (!String(input).startsWith('https://app.counterfactlabs.com/')) return original(input, options);
+    // This exact reserve reply needs no balance lookup or invented beta evidence.
+    const body = JSON.parse(options.body);
+    actions.push(body.action);
+    return Response.json(body.action === 'reserve' ? reservation : {settlement:releaseSettlement});
+  });
+  const post = (path, body) => fetch(bridge.url+path, {method:'POST', headers:{'x-live-agent-token':bridge.token}, body:JSON.stringify(body)});
+  await post('/begin', {path:'.'});
+  const response = await post('/console/api/cli/relay-reservations', {action:'reserve', reservationId:reservation.reservationId});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), reservation);
+  assert.equal(bridge.state.runBased, true);
+  assert.equal(budget.used, 0);
+  assert.equal(bridge.state.reservations.size, 1);
+  // Agent failure before upload leaves a held reservation for close() to release.
+  await bridge.close();
+  assert.deepEqual(actions, ['reserve', 'fail']);
+  assert.equal(bridge.state.reservations.size, releaseSettlement === 'released' ? 0 : 1);
+  assert.deepEqual(bridge.state.failures, releaseSettlement === 'released' ? [] : ['Could not release refused reservation hold']);
+});
+
+for (const [overrides, field] of [
+  [{priceMicro:'0'}, 'priceMicro'], [{priceMicro:-1}, 'priceMicro'], [{priceMicro:null}, 'priceMicro'],
+  [{priceMicro:undefined}, 'priceMicro'], [{priceMicro:false}, 'priceMicro'],
+  [{settlement:'unknown'}, 'settlement'], [{settlement:0}, 'settlement'],
+  [{runs:null}, 'runs'], [{runs:'free'}, 'runs'], [{beta:null}, 'beta'], [{free:'true'}, 'beta'],
+  [{priceMicro:5000001}, 'Per-analysis'], [{priceMicro:4000000}, 'Total analysis'],
+]) test('recorded legacy run-based reply still refuses '+JSON.stringify(overrides), async t => {
+  const original = globalThis.fetch, reservation = {...legacyRunsReservation(), ...overrides};
+  const budget = {used:2000000, cap:field === 'Per-analysis' ? 15000000 : 5000000};
+  const bridge = await startBridge({key:'fictional-live-key', budget, folder:resolve(fixtureDir)});
+  t.after(() => bridge.close());
+  let released = false;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    if (!String(input).startsWith('https://app.counterfactlabs.com/')) return original(input, options);
+    const body = JSON.parse(options.body);
+    if (body.action === 'reserve') return Response.json(reservation);
+    assert.equal(body.action, 'fail');
+    assert.equal(bridge.signal.aborted, false);
+    released = true;
+    return Response.json({settlement:'released'});
+  });
+  const post = (path, body) => fetch(bridge.url+path, {method:'POST', headers:{'x-live-agent-token':bridge.token}, body:JSON.stringify(body)});
+  await post('/begin', {path:'.'});
+  const response = await post('/console/api/cli/relay-reservations', {action:'reserve', reservationId:reservation.reservationId});
+  assert.equal(response.status, 403);
+  const reply = JSON.stringify(await response.json());
+  assert.match(reply, new RegExp(field));
+  assert.doesNotMatch(reply, /cfr1\./);
+  assert.equal(released, true);
+  assert.equal(budget.used, 2000000);
+  assert.equal(bridge.state.reservations.size, 0);
 });
 
 test('beta-free uploads require the console charged settlement even though no money is charged',async t=>{
@@ -938,17 +1120,14 @@ for(const marker of [{},{free:false}])test('priced receipt and cap debit use onl
 
 for(const [source,overrides,balance,valid] of [
   ['reserve',{priceMicro:0,free:true,beta:{dailyLimit:5,remainingToday:5}},undefined,true],
-  ['balance',{priceMicro:0},betaBalance(),true],
   ['exempt zero limit in reserve',{priceMicro:0,free:true,beta:{dailyLimit:0,remainingToday:0}},undefined,true],
-  ['exempt zero limit in balance',{priceMicro:0},{...betaBalance(),beta:{dailyLimit:0,remainingToday:0}},true],
-  ['missing markers',{priceMicro:0}, {balanceMicro:12000000},false],
   ['free only',{priceMicro:0,free:true},betaBalance(),false],
   ['beta only',{priceMicro:0,beta:{dailyLimit:5,remainingToday:5}},betaBalance(),false],
   ['false free',{priceMicro:0,free:false,beta:{dailyLimit:5,remainingToday:5}},betaBalance(),false],
   ['invalid beta',{priceMicro:0,free:true,beta:{dailyLimit:5,remainingToday:-1}},undefined,false],
+  ['wrong beta type',{priceMicro:0,free:true,beta:{dailyLimit:5,remainingToday:'5'}},undefined,false],
   ['negative limit',{priceMicro:0,free:true,beta:{dailyLimit:-1,remainingToday:0}},undefined,false],
   ['remaining above limit',{priceMicro:0,free:true,beta:{dailyLimit:5,remainingToday:6}},undefined,false],
-  ['invalid balance beta',{priceMicro:0},{...betaBalance(),beta:{dailyLimit:5,remainingToday:'5'}},false],
   ['missing price',{priceMicro:undefined,free:true,beta:{dailyLimit:5,remainingToday:5}},undefined,false],
   ['null price',{priceMicro:null,free:true,beta:{dailyLimit:5,remainingToday:5}},undefined,false],
   ['nonzero beta price',{priceMicro:1000000,free:true,beta:{dailyLimit:5,remainingToday:5}},undefined,false],
@@ -993,7 +1172,7 @@ test('beta over-cap bridge releases immediately, interrupts the child and keeps 
     if(!String(input).startsWith('https://app.counterfactlabs.com/'))return original(input,options);
     if(String(input).endsWith('/balance'))return Response.json(betaBalance());
     const body=JSON.parse(options.body);actions.push(body.action);
-    return Response.json(body.action==='reserve'?reserveReply({priceMicro:0}):{settlement:'released'});
+    return Response.json(body.action==='reserve'?reserveReply({priceMicro:0,free:true,beta:{dailyLimit:5,remainingToday:5}}):{settlement:'released'});
   });
   const response=await fetch(bridge.url+'/console/api/cli/relay-reservations',{
     method:'POST',headers:{'x-live-agent-token':bridge.token},body:JSON.stringify({action:'reserve',reservationId:'reservation-1'})});
@@ -1005,31 +1184,6 @@ test('beta over-cap bridge releases immediately, interrupts the child and keeps 
   assert.equal(bridge.signal.aborted,false);
   assert.equal(bridge.state.reservations.size,0);
   assert.equal(budget.used,0);
-});
-
-for(const mode of ['refused','malformed','network'])test('beta metadata '+mode+' releases the zero-price hold and withholds the capability',async t=>{
-  const original=globalThis.fetch;
-  const bridge=await startBridge({key:'fictional-live-key',budget:{used:0,cap:1},folder:resolve(fixtureDir),free:true});
-  t.after(()=>bridge.close());
-  let released=false;
-  t.mock.method(globalThis,'fetch',async(input,options)=>{
-    if(!String(input).startsWith('https://app.counterfactlabs.com/'))return original(input,options);
-    if(String(input).endsWith('/balance')) {
-      if(mode==='network')throw Error('private-provider-diagnostic');
-      if(mode==='malformed')return new Response('private-provider-diagnostic');
-      return Response.json({code:'beta_capacity_used',error:'private-provider-diagnostic'},{status:409});
-    }
-    const body=JSON.parse(options.body);
-    if(body.action==='reserve')return Response.json(reserveReply({priceMicro:0}));
-    assert.equal(body.action,'fail');released=true;return Response.json({settlement:'released'});
-  });
-  const response=await fetch(bridge.url+'/console/api/cli/relay-reservations',{
-    method:'POST',headers:{'x-live-agent-token':bridge.token},body:JSON.stringify({action:'reserve',reservationId:'reservation-1'})});
-  assert.equal(response.status,403);
-  assert.equal(released,true);
-  assert.equal(bridge.state.reservations.size,0);
-  assert.doesNotMatch(JSON.stringify(await response.json()),/private-provider-diagnostic|fictional-capability/);
-  if(mode==='refused')assert.match(bridge.state.refusals[0],/Beta capacity used up/);
 });
 
 for(const mode of ['refused-status','refused-settlement','refused-network','refused-timeout','refused-slow-network','refused-slow-reserve','invalid-release-network','cleanup-network','cleanup-after-failure']) {

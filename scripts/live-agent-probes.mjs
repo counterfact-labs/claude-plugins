@@ -59,13 +59,18 @@ export function probeMcp(command, args, { env, cwd, seconds = 120, signal } = {}
     send(1, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'live-suite-free-probe', version: '1' } });
   });
 }
-export async function overCapProbe({ run, safe, betaFree = () => false }) {
+export async function overCapProbe({ run, safe, betaFree = () => false, runBased = () => false }) {
   const helps = [await run(['--help']), await run(['analyze', '--help'])].filter(reply => reply.code === 0);
   if (!helps.length) return { pass: false, reason: 'CLI capability help failed' };
   if (!helps.some(help => /--max-dollars\b/.test(help.stdout + help.stderr))) return { pass: true, reason: 'SKIP: --max-dollars not yet available in this CLI' };
   let result;
   try { result = await run(['analyze', '.', '--max-dollars', '0.000001']); }
-  catch (error) { if (!betaFree()) throw error; }
+  catch (error) { if (!betaFree() && !runBased()) throw error; }
+  if (runBased()) {
+    const pass = safe();
+    return { pass, reason: pass ? 'SKIP: run-based reservation; over-cap refusal not applicable'
+      : 'Run-based over-cap probe did not safely release its hold without model work' };
+  }
   if (betaFree()) {
     const pass = safe();
     return { pass, reason: pass ? 'SKIP: analyses are free during the beta; over-cap refusal not applicable'

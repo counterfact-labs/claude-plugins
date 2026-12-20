@@ -76,8 +76,9 @@ function preview(config) {
   console.log('Install an npx stdio adapter ahead of PATH. It launches the published MCP server, captures actual protocol replies, and permits one analysis per agent per case.');
   console.log(`Codex config: npx -y @counterfact-labs/cli@${config.cliVersion} mcp; startup_timeout_sec=120; tool_timeout_sec=900; approval_policy=never; default_tools_approval_mode=approve.`);
   console.log('The CLI credential read is served in memory. A loopback transport adds the test key only to production console HTTPS requests.');
-  console.log('Withhold each reservation capability until its priceMicro is a nonnegative safe integer and the combined price fits the cap; otherwise release the hold before model work.');
-  console.log('A zero price also requires explicit console beta metadata; missing or invalid prices never count as free. Beta uploads must settle as charged with a zero amount.');
+  console.log('A run-based reservation must be held and include a valid plan and run allowance. Without a price, rely on the held run allowance and report the plan and available run counts.');
+  console.log('Any returned priceMicro must be a nonnegative safe integer and fit both dollar caps; otherwise release the hold before model work.');
+  console.log('Legacy zero-price reservations without runs, beta or free metadata are run-based console replies; run counts are not sent to CLIs below 0.4.1. Run-based and beta uploads must settle as charged.');
   console.log('A temporary balance hold may occur before the price is available. Coding-agent provider costs are separate and are not bounded by this Counterfact cap.');
   for (const backend of ['claude', 'codex']) {
     console.log(`\n${backend}: cwd=<temporary>/${backend}/agent; HOME=<temporary>/${backend}/home`);
@@ -86,8 +87,8 @@ function preview(config) {
   console.log(`\nPer-command deadline: ${config.seconds}s; terminate process groups and remove temporary files on exit or interruption.`);
   console.log('Require MCP initialization, a background analyze_agent start, a completed analysis_status result, CLI summary, an actual console upload receipt, and the matching URL in the final coding-agent response.');
   console.log('Cases in BOTH agents: clean (completion and supported coverage), planted-authority (system_prompt.md:6), planted-credential (credential filtering before reservation), tools-agent (tools.json:5 required; tools.ts:3 informational).');
-  console.log('Free probes every run: sign-in status, installed MCP startup inside package @counterfact-labs/cli, supported over-cap refusal (skip after release during beta), /setup and README links.');
-  console.log('Print one-screen PASS/FAIL rows with duration, estimated/charged Counterfact amount or free (beta), and provider cost if reported; fail the process if either agent fails.');
+  console.log('Free probes every run: sign-in status, installed MCP startup inside package @counterfact-labs/cli, supported over-cap refusal (skip after release for run-based or beta reservations without a dollar charge), /setup and README links.');
+  console.log('Print one-screen PASS/FAIL rows with duration, plan and run counts or estimated/charged Counterfact amount or free (beta), and provider cost if reported; fail the process if either agent fails.');
 }
 function executable(name) {
   for (const directory of (process.env.PATH ?? '').split(delimiter)) {
@@ -218,7 +219,11 @@ function validateEvidence(state, caseId) {
       structured.projectId !== undefined && receipt.projectId !== structured.projectId) {
     throw Error('Missing matching console upload receipt');
   }
-  if (receipt.betaFree) {
+  if (receipt.runs || receipt.runBased) {
+    if (receipt.settlement !== 'charged' || receipt.chargedMicro !== receipt.priceMicro) {
+      throw Error('Missing run-based settlement (expected charged)');
+    }
+  } else if (receipt.betaFree) {
     if (receipt.priceMicro !== 0 || receipt.chargedMicro !== 0 || receipt.settlement !== 'charged') {
       throw Error('Missing beta-free settlement (expected charged with priceMicro 0 and nothing charged)');
     }
@@ -343,6 +348,7 @@ async function freeProbes({ backend, home, bin, root, key, budget, realNpx, rows
         }), safe: () => !bridge.state.failures.length && !bridge.state.reservations.size &&
           bridge.state.reservationRequests <= 1 && !bridge.state.receipts.length,
         betaFree: () => bridge.state.betaFree === true,
+        runBased: () => bridge.state.runBased === true,
       });
       add('over-cap refusal', result);
     } catch { add('over-cap refusal', { pass: false, reason: 'Over-cap probe failed' }); }
@@ -368,11 +374,18 @@ function report(rows, config, key) {
   for (const row of rows) {
     const name = row.backend === 'claude' ? 'Claude' : row.backend === 'codex' ? 'Codex' : 'Free';
     let detail = clean(row.reason);
-    if (row.priceMicro !== undefined) {
+    if (row.runs) {
+      const allowance = row.runs.plan === 'internal' ? 'no run limit'
+        : `runs used ${row.runs.runsUsed}; runs left ${row.runs.runsLeft} of ${row.runs.runsPerPeriod}`;
+      detail += `; ${row.runs.plan} plan; ${allowance}`;
+    }
+    if (row.runBased) {
+      detail += `; run-based console; run counts not sent to this CLI; provider ${row.provider}; ${row.duration}s`;
+    } else if (row.priceMicro !== undefined && row.priceMicro !== null && (!row.runs || row.priceMicro > 0)) {
       const charged = row.chargedMicro === undefined ? 'charged not reported' : `charged (equals estimate) $${(row.chargedMicro / 1e6).toFixed(2)}`;
       const amount = row.betaFree ? 'free (beta)' : `estimate $${(row.priceMicro / 1e6).toFixed(2)}; ${charged}`;
       detail += `; ${amount}; provider ${row.provider}; ${row.duration}s`;
-    }
+    } else if (row.runs) detail += `; provider ${row.provider}; ${row.duration}s`;
     if (row.statusReads !== undefined) detail += `; status reads ${row.statusReads}`;
     const line = `${row.pass ? 'PASS' : 'FAIL'} ${name} | ${row.case} | ${detail}`;
     lines.push(line);
