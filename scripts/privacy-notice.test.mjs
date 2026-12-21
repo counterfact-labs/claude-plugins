@@ -6,7 +6,7 @@ import test from 'node:test';
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 test('README includes imported project files in the disclosed scope', () => {
-  assert.match(readme, /Only the agent files you choose, and the project files they import, are sent\. Secret and ignored files are skipped\./);
+  assert.match(readme, /An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read\. Secret and ignored files are skipped\./);
   assert.doesNotMatch(readme, /Only agent files from the folder you choose are sent/);
 });
 

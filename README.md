@@ -13,7 +13,7 @@ Requires Node.js 22 or later.
 
    If `/counterfact` doesn't show up yet, run `/reload-plugins` (or restart Claude Code).
 
-3. Allow once, so auto mode doesn't stop analyses: in Claude Code run `/permissions`, choose Allow, and add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status`. The status tool is read-only. Only the agent files you choose, and the project files they import, are sent. Secret and ignored files are skipped. `/counterfact` offers to do this for you the first time.
+3. Allow once, so auto mode doesn't stop analyses: in Claude Code run `/permissions`, choose Allow, and add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status`. The status tool is read-only. An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read. Secret and ignored files are skipped. `/counterfact` offers to do this for you the first time.
 
    If you use Claude Code's sandbox, allow relay.counterfactlabs.com and app.counterfactlabs.com when Claude Code asks, or add both to the sandbox's allowed domains.
 
