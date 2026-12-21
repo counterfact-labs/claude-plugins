@@ -102,7 +102,7 @@ if (name === 'npm') {
 } else if (name === 'npx') {
   if (args.includes('--help')) { console.log('Usage: analyze'+(mode.startsWith('cap-')?' --max-dollars':'')); return; }
   if (args.includes('analyze')) {
-    const finish=()=>{console.error("This analysis costs more than the limit you set, so it didn't start. Nothing was charged.");process.exitCode=1;};
+    const finish=()=>{console.error("This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run.");process.exitCode=1;};
     if(mode.startsWith('cap-')) {
       const call=(route,body)=>fetch('https://app.counterfactlabs.com/api/cli/'+route,{method:'POST',body:JSON.stringify(body)}).then(async r=>{if(!r.ok)throw Error('refused');return r.json();});
       (async()=>{

@@ -10,23 +10,23 @@ test('README background permissions and session guidance use the approved wordin
   assert.match(text, /Claude tells you the estimated finish time and keeps working on your other requests while the analysis runs\./);
   assert.match(text, /It checks progress when you ask and after the estimated time\./);
   assert.match(text, /Analyses run in the background in your current Claude Code session\./);
-  assert.match(text, /Closing the session stops an unfinished analysis, which may still be charged\./);
+  assert.match(text, /Closing the session stops an unfinished analysis, which may still use a run\./);
   assert.match(text, /If it stops, ask Claude to run it again when you're ready\./);
   assert.doesNotMatch(text, /and allows up to 15 minutes per tool call/);
 });
 
-test('README leaves skipped-files charges to the console top-up screen', () => {
+test('README explains the approved Free plan and tiers without balance billing', () => {
   const text = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  assert.doesNotMatch(text, /skipped-files plan|charged separately/);
-  assert.match(text, /When you ask for an analysis, Claude runs it; a new workspace's first analysis is free, and later analyses are charged to your balance\. If your balance doesn't cover it, Claude shows a link to top up; prices are on the top-up page\./);
+  assert.doesNotMatch(text, /skipped-files plan|charged separately|first analysis is free|charged to your balance|top.up|paid `analyze_agent`/);
+  assert.ok(text.includes('The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20.'));
 });
 
 test('the skill does not instruct Claude to disclose skipped-files charges', () => {
   const text = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /charged separately|skipped-files plan/);
-  assert.match(text, /Each call runs one analysis, using the free first analysis when available and otherwise charging the user's balance/);
-  assert.match(text, /don't ask them to approve a price first/);
-  assert.match(text, /If the balance doesn't cover it, show the returned message, which includes the top-up link/);
+  assert.match(text, /Each call starts one analysis and uses one run from the account's plan/);
+  assert.match(text, /Never pass `confirm` or a price-approval flag/);
+  assert.match(text, /If no runs are left, show the returned message/);
 });
 
 test('finding 13 records Arya withdrawing plugin charge wording in favor of the console top-up screen', () => {

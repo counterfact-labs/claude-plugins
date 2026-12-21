@@ -50,7 +50,7 @@ input.on('line', line => {
           await event('/begin', message.params.arguments ?? {});
         } else if (message.params?.name === 'analysis_status') {
           await event('/status', message.params.arguments ?? {});
-        } else if (!['sign_in_status', 'get_balance', 'get_finding', 'waiting_fixes', 'preview_analysis'].includes(message.params?.name)) {
+        } else if (!['sign_in_status', 'get_finding', 'waiting_fixes', 'claim_fix', 'preview_analysis'].includes(message.params?.name)) {
           refusal = 'Refused unexpected MCP tool';
           throw new Error('Unexpected tool');
         }

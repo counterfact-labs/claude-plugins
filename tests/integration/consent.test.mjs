@@ -15,7 +15,7 @@ const data = result => result.structuredContent ?? JSON.parse(toolText(result));
 function instructions() {
   const noticeLead = 'Before starting sign-in or the first analysis in a conversation, say:';
   const order = [noticeLead, '1. Inspect the available Counterfact tool schemas.', 'call `sign_in`',
-    '2. After sign-in, call `get_balance`', 'call `preview_analysis`',
+    '2. After sign-in, call `waiting_fixes`', "3. If you haven't asked in this conversation", 'call `preview_analysis`',
     "5. Show the agent's name and the full file list",
     'Ask: "Send these proposed files', 'ask: "Send these files for analysis?"',
     'Wait for an explicit yes before calling `analyze_agent`'];
@@ -29,7 +29,7 @@ function instructions() {
   const preview = skill.split('\n4. ')[1]?.split('\n5. ')[0] ?? '';
   const consent = skill.split('\n5. ')[1]?.split('\n6. ')[0] ?? '';
   const results = skill.split('\n6. ')[1]?.split('\n7. ')[0] ?? '';
-  for (const field of ['files', 'path', 'bytes', 'role', 'totalBytes', 'cost', 'free', 'balanceUsd', 'notices']) {
+  for (const field of ['files', 'path', 'bytes', 'role', 'totalBytes', 'runs', 'plan', 'runsLeft', 'runsPerPeriod', 'period', 'runsLeftToday', 'dailyLimit', 'resetsAt', 'planUrl', 'notices']) {
     assert.ok(preview.includes('`' + field + '`'), 'preview contract must name ' + field);
   }
   assert.match(consent, /Show any `notices` returned by the preview/);
@@ -81,17 +81,15 @@ async function conversation(t, options = {}, answers = ['yes']) {
   else assert.match(skill, /even when already signed in, regardless of `analyzeToolAllowed`/);
   for (const [run, answer] of answers.entries()) {
     if (run > 0) user('Analyze again');
-    const balance = await turn({ tool: 'get_balance', input: {} });
     const hasPreview = tools.some(tool => tool.name === 'preview_analysis');
     if (hasPreview) {
       let result = await turn({ tool: 'preview_analysis', input: selection });
-      if (!result.isError && data(result).notices.includes('Sign in to see whether a free analysis is available and your balance.')) {
-        assert.match(contract.consent, /If a preview notice asks the user to sign in, show that notice and repeat step 1 before stating free or paid status or asking for file consent/);
+      if (!result.isError && data(result).notices.includes('Sign in to see how many runs are left.')) {
+        assert.match(contract.consent, /If a preview notice asks the user to sign in, show that notice and repeat step 1 before stating the account's run allowance or asking for file consent/);
         assert.match(contract.consent, /after sign-in, repeat steps 4 and 5/);
         await turn({ text: data(result).notices.join('\n') });
         await turn({ tool: 'sign_in_status', input: { path: selection.path } });
         await signIn();
-        await turn({ tool: 'get_balance', input: {} });
         result = await turn({ tool: 'preview_analysis', input: selection });
       }
       if (result.isError) {
@@ -104,18 +102,18 @@ async function conversation(t, options = {}, answers = ['yes']) {
       assert.deepEqual(preview.files, [{ path: 'prompt.md', bytes: 16, role: 'prompt' },
         { path: 'lib/runtime.ts', bytes: 32, role: 'model-calling code' },
         { path: 'AGENTS.md', bytes: 24, role: 'other' }]);
-      const cost = skill.match(preview.cost.free ? /If `cost.free` is true, say: "([^"]+)"/ : /If `cost.free` is false, say: "([^"]+)"/)?.[1];
-      assert.ok(cost, 'preview cost wording must be specified by the skill');
-      assert.match(skill, /Show `cost.balanceUsd` when present, otherwise the balance from `get_balance`, and the returned top-up link/);
+      assert.match(skill, /show the returned run-allowance text exactly as returned/);
       const label = contract.consent.match(/labeled "([^"]+)"/)?.[1];
       const sizeLabel = contract.consent.match(/Label preview `bytes` as "([^"]+)"/)?.[1];
       assert.ok(sizeLabel, 'preview sizes must be distinguished from bytes sent');
       await turn({ text: selection.proposal.agentName + '\n' + label + '\n' + preview.files.map(file => '- ' + file.path + ' (' + sizeLabel + ': ' + file.bytes + ')').join('\n')
-        + '\n' + contract.subset + '\n' + cost + '\nBalance: $' + preview.cost.balanceUsd + '\n' + toolText(balance).split('\n').at(-1) + '\n' + preview.notices.join('\n') });
+        + '\n' + contract.subset + '\n' + preview.text });
     } else {
       assert.match(contract.consent, /If `preview_analysis` is unavailable/);
       assert.ok(contract.fallbackQuestion, 'fallback consent must include imports');
-      await turn({ text: 'Proposed files:\n' + selection.proposal.files.map(file => '- ' + file.path).join('\n') + '\n' + toolText(balance) });
+      const pricing = skill.match(/Before sign-in, say: "([^"]+)"/)?.[1];
+      assert.ok(pricing, 'fallback must use general plan pricing');
+      await turn({ text: 'Proposed files:\n' + selection.proposal.files.map(file => '- ' + file.path).join('\n') + '\n' + pricing });
     }
     await turn({ text: hasPreview ? contract.question : contract.fallbackQuestion });
     if (answer === undefined) break;
@@ -134,7 +132,7 @@ async function conversation(t, options = {}, answers = ['yes']) {
       assert.ok(missing, 'missing upload evidence must be disclosed');
       await turn({ text: missing });
     }
-    await turn({ text: toolText(result) });
+    await turn({ text: data(result).text });
     if (data(result).kind !== 'findings') break;
   }
   return { transcript, calls: server.calls };
@@ -144,14 +142,15 @@ for (const free of [true, false]) for (const textOnly of [true, false]) {
   test(`contract replay: sign-in, preview, consent, analysis (${free ? 'free' : 'paid'}, ${textOnly ? 'JSON text' : 'structured'})`, async t => {
     const { transcript, calls } = await conversation(t, { free, textOnly });
     assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'sign_in', 'sign_in_with_code',
-      'sign_in_status', 'get_balance', 'preview_analysis', 'analyze_agent']);
+      'sign_in_status', 'preview_analysis', 'analyze_agent']);
     assert.deepEqual(calls.at(-1).args, calls.at(-2).args);
     const shown = transcript.find(event => event.role === 'assistant' && event.text.startsWith('Fictional agent\n'));
     assert.match(shown.text, /Files that may be sent:\n- prompt.md \(File size \(bytes\): 16\)\n- lib\/runtime.ts \(File size \(bytes\): 32\)\n- AGENTS.md/);
-    assert.match(shown.text, free ? /This analysis is free\./ : /This analysis is charged to your balance; prices are on the top-up page\./);
+    assert.match(shown.text, free
+      ? /This account has 2 of 3 runs left this month, at most 1 a day\. Runs reset on January 1\./
+      : /This account has 26 of 30 runs left in this billing period\. Runs reset on January 1\./);
     assert.match(shown.text, /The analysis may send a subset of this list\./);
-    assert.match(shown.text, /Balance: \$12/);
-    assert.match(shown.text, /https:\/\/console.example.test\/account#balance/);
+    assert.doesNotMatch(shown.text, /Balance:|Top up:|charged|This analysis is free/);
     assert.doesNotMatch(shown.text, /Estimated cost:/);
     assert.match(shown.text, /Fictional preview notice\./);
     assert.equal(transcript.at(-2).text, 'Files sent:\n- prompt.md (Bytes sent: 16)\n- lib/runtime.ts (Bytes sent: 24)');
@@ -165,22 +164,26 @@ for (const free of [true, false]) for (const textOnly of [true, false]) {
     assert.ok(transcript.indexOf(shown) < question && question < upload);
     assert.deepEqual(transcript[question + 1], { role: 'user', text: 'yes' });
     assert.match(transcript.at(-1).text, /https:\/\/console.example.test\/projects\/fictional\/findings/);
+    assert.equal(transcript.at(-1).text, 'Full results: https://console.example.test/projects/fictional/findings\nNo findings.\n'
+      + (free ? 'This analysis used 1 run, and 1 of 3 runs are left this month.'
+        : 'This analysis used 1 run, and 25 of 30 runs are left this billing period.'));
     assert.equal(calls.some(call => Object.hasOwn(call.args, 'confirm')), false);
   });
 }
 
-test('contract replay: older CLI asks consent for proposals, imports and repository-wide files', async t => {
+test('contract replay: older CLI gives general pricing and asks consent for proposals, imports and repository-wide files', async t => {
   const { transcript, calls } = await conversation(t, { previewAvailable: false, free: false });
-  assert.deepEqual(calls.slice(-2).map(call => call.name), ['get_balance', 'analyze_agent']);
+  assert.deepEqual(calls.slice(-2).map(call => call.name), ['sign_in_status', 'analyze_agent']);
   const shown = transcript.findIndex(event => event.role === 'assistant' && event.text.startsWith('Proposed files:'));
-  assert.match(transcript[shown].text, /- prompt.md\nBalance: \$12/);
-  assert.match(transcript[shown].text, /https:\/\/console.example.test\/account#balance/);
+  assert.match(transcript[shown].text, /- prompt.md\nThe Free plan includes 3 runs a month, at most 1 a day\./);
+  assert.match(transcript[shown].text, /10 runs a month for \$10 or 30 runs a month for \$20\./);
+  assert.doesNotMatch(transcript[shown].text, /runs left|Balance:|Top up:/);
   assert.equal(transcript[shown + 1].text, 'Send these proposed files, any project files they import, and repository-wide files the analysis can read, for analysis?');
 });
 
 test('contract replay: already signed-in user receives the notice without signing in again', async t => {
   const { transcript, calls } = await conversation(t, { signedIn: true });
-  assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'get_balance', 'preview_analysis', 'analyze_agent']);
+  assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'preview_analysis', 'analyze_agent']);
   assert.match(transcript[1].text, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis\./);
   assert.match(transcript[1].text, /Secret and ignored files are skipped/);
 });
@@ -199,8 +202,8 @@ test('contract replay: preview failure is shown without fallback upload', async 
 
 test('contract replay: each analysis needs a new preview and consent', async t => {
   const { transcript, calls } = await conversation(t, {}, ['yes', 'yes']);
-  assert.deepEqual(calls.slice(-6).map(call => call.name), ['get_balance', 'preview_analysis', 'analyze_agent',
-    'get_balance', 'preview_analysis', 'analyze_agent']);
+  assert.deepEqual(calls.slice(-4).map(call => call.name), ['preview_analysis', 'analyze_agent',
+    'preview_analysis', 'analyze_agent']);
   assert.equal(transcript.filter(event => event.text === 'Send these files for analysis?').length, 2);
 });
 
@@ -220,18 +223,18 @@ for (const resultKind of ['refused', 'choose_agent', 'choose_scope']) {
 }
 
 
-for (const textOnly of [false, true]) test(`contract replay: expired sign-in refreshes eligibility before cost or consent (${textOnly ? 'JSON text' : 'structured'})`, async t => {
+for (const textOnly of [false, true]) test(`contract replay: expired sign-in refreshes the run allowance before consent (${textOnly ? 'JSON text' : 'structured'})`, async t => {
   const { transcript, calls } = await conversation(t, { signedIn: true, expiredPreview: true, textOnly });
-  const notice = transcript.findIndex(event => event.role === 'assistant' && event.text.includes('Sign in to see whether a free analysis is available and your balance.'));
+  const notice = transcript.findIndex(event => event.role === 'assistant' && event.text.includes('Sign in to see how many runs are left.'));
   assert.ok(notice >= 0, 'show the returned sign-in notice');
-  assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'get_balance', 'preview_analysis',
-    'sign_in_status', 'sign_in', 'sign_in_with_code', 'sign_in_status', 'get_balance', 'preview_analysis', 'analyze_agent']);
+  assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'preview_analysis',
+    'sign_in_status', 'sign_in', 'sign_in_with_code', 'sign_in_status', 'preview_analysis', 'analyze_agent']);
   const refresh = transcript.findIndex((event, index) => index > notice && event.role === 'tool-result' && event.name === 'preview_analysis');
   assert.ok(refresh > notice);
   for (const event of transcript.slice(notice, refresh)) {
-    if (event.role === 'assistant') assert.doesNotMatch(event.text, /This analysis is free|This analysis is charged|Send these files/);
+    if (event.role === 'assistant') assert.doesNotMatch(event.text, /This account has|Send these files/);
   }
   const shown = transcript.find(event => event.role === 'assistant' && event.text.startsWith('Fictional agent\n'));
-  assert.match(shown.text, /This analysis is free\./);
-  assert.doesNotMatch(transcript.filter(event => event.role === 'assistant').map(event => event.text).join('\n'), /This analysis is charged/);
+  assert.match(shown.text, /This account has 2 of 3 runs left this month, at most 1 a day\./);
+  assert.doesNotMatch(transcript.filter(event => event.role === 'assistant').map(event => event.text).join('\n'), /This analysis is free|This analysis is charged/);
 });

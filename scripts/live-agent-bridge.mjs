@@ -27,6 +27,7 @@ const fixedEndpoints = new Map([
   ['/api/cli/checks', '/api/cli/checks'], ['/api/cli/checks/mode', '/api/cli/checks/mode'],
   ['/api/cli/checks/local', '/api/cli/checks/local'], ['/api/cli/relay-reservations', '/api/cli/relay-reservations'],
   ['/api/cli/balance', '/api/cli/balance'], ['/api/cli/fix-requests', '/api/cli/fix-requests'],
+  ['/api/cli/runs', '/api/cli/runs'],
 ]);
 export function consoleUrl(path) {
   const [route, query = ''] = String(path).split('?', 2);
@@ -119,7 +120,8 @@ export async function startBridge({ key, budget, folder, free = false }) {
         reply(200, {}); return;
       }
       const path = request.url?.slice('/console'.length);
-      if (!request.url?.startsWith('/console/api/cli/') || !/^\/api\/cli\/(checks(?:\/mode|\/local)?|relay-reservations|balance|findings\/[\w-]+|fix-requests(?:\?.*)?)$/.test(path)) {
+      if (!request.url?.startsWith('/console/api/cli/') || !/^\/api\/cli\/(checks(?:\/mode|\/local)?|relay-reservations|balance|runs|findings\/[\w-]+|fix-requests(?:\?.*)?)$/.test(path) ||
+          path === '/api/cli/runs' && request.method !== 'GET') {
         throw fail('Unexpected console endpoint');
       }
       if (path === '/api/cli/relay-reservations' && body.action === 'reserve') state.reservationRequests++;
