@@ -191,3 +191,37 @@ After sign-in and before each analysis, call `get_balance`. When `preview_analys
 - The live adapter permits preview_analysis without starting an analysis. Offline adapter/bridge tests cover GET
   /api/cli/checks/mode and GET /api/cli/balance with no reservation or upload. The CLI preview release has not been adopted
   here, so its final console requests require verification before adoption.
+
+## 2026-12-21: Plain consent wording naming the model provider
+
+Arya decided on December 21, 2026 to replace the internal term "sealed relay" in user-facing privacy text with a plain description that names the model provider. The production analysis server sends model requests to `https://api.anthropic.com` (Anthropic's Claude). This decision resolves the model-provider wording question recorded above.
+
+Applied in `skills/counterfact/SKILL.md`:
+
+Before:
+
+```text
+An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted to Counterfact's sealed relay.
+```
+
+After:
+
+```text
+An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis.
+```
+
+Applied in `README.md`:
+
+Before:
+
+```text
+The analysis runs on your computer. Model requests go encrypted to Counterfact's sealed relay, which we can't read into.
+```
+
+After:
+
+```text
+The analysis runs on your computer. Model requests are encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis.
+```
+
+The remaining sentences are unchanged. Updated the consent assertions in `scripts/privacy-notice.test.mjs` and `tests/integration/consent.test.mjs`, plus the workflow checksum in `scripts/plugin-skill.test.mjs`. No user-facing "The sealed relay's source is public ..." sentence was present. Earlier audit passages and historical approval records remain as recorded.

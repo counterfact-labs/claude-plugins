@@ -181,7 +181,7 @@ test('contract replay: older CLI asks consent for proposals, imports and reposit
 test('contract replay: already signed-in user receives the notice without signing in again', async t => {
   const { transcript, calls } = await conversation(t, { signedIn: true });
   assert.deepEqual(calls.map(call => call.name), ['sign_in_status', 'get_balance', 'preview_analysis', 'analyze_agent']);
-  assert.match(transcript[1].text, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted to Counterfact's sealed relay\./);
+  assert.match(transcript[1].text, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis\./);
   assert.match(transcript[1].text, /Secret and ignored files are skipped/);
 });
 

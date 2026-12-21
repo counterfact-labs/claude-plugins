@@ -19,7 +19,7 @@ test('the skill explains sharing in three sentences before either sign-in flow r
   const text = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
   const notice = text.match(/Before starting sign-in or the first analysis in a conversation, say: "([^"]+)"/)?.[1] ?? '';
   assert.equal(notice.split('.').filter(sentence => sentence.trim()).length, 3);
-  assert.match(notice, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted to Counterfact's sealed relay/);
+  assert.match(notice, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis\./);
   assert.match(notice, /Your sign-in token; your repository's remote address, branch and commit; the agent folder's name and path within the repository, and whether it has uncommitted changes; file names and sizes; and findings with code quotes are sent to the Counterfact web console/);
   assert.match(notice, /Secret and ignored files are skipped/);
   assert.ok(text.indexOf('Before starting sign-in or the first analysis in a conversation, say:') < text.indexOf('1. Inspect the available Counterfact tool schemas.'));
