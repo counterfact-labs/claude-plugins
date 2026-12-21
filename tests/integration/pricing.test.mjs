@@ -78,7 +78,7 @@ test('pinned CLI legacy free balance survives a text-only MCP consumer', async t
   const textOnly = result.content[0].text;
   assert.equal(textOnly, 'Balance: $0\nYour first analysis is free.\nTop up: ' + topUpUrl + '\n');
   assert.equal(result.structuredContent.text, textOnly);
-  assert.match(skill, /`get_balance`, `waiting_fixes`, and `claim_fix` were removed; do not call them/);
+  assert.match(skill, /Do not call `get_balance`\./);
   assert.equal(requests.length, 1);
   t.diagnostic(JSON.stringify(result));
 });

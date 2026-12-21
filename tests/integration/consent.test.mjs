@@ -15,7 +15,7 @@ const data = result => result.structuredContent ?? JSON.parse(toolText(result));
 function instructions() {
   const noticeLead = 'Before starting sign-in or the first analysis in a conversation, say:';
   const order = [noticeLead, '1. Inspect the available Counterfact tool schemas.', 'call `sign_in`',
-    '2. After sign-in, continue with the analysis permission check', 'call `preview_analysis`',
+    '2. After sign-in, call `waiting_fixes`', "3. If you haven't asked in this conversation", 'call `preview_analysis`',
     "5. Show the agent's name and the full file list",
     'Ask: "Send these proposed files', 'ask: "Send these files for analysis?"',
     'Wait for an explicit yes before calling `analyze_agent`'];

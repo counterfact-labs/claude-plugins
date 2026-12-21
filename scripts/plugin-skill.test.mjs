@@ -38,20 +38,23 @@ test('/counterfact:counterfact resolves directly to the full workflow in one ski
   assert.match(opening, /privacy explanation below before sign-in/);
   // Pin the whole workflow so authentication, consent, pricing and background rules cannot drift.
   assert.equal(createHash('sha256').update(body).digest('hex'),
-    '3bfbc26af865be8016c75d81c8d353a57b820b521ed4311c5a12b13a9570351f');
+    '97fb182446808cf769c1b1c62019e970f3cd3db75517a7b7da00203c7bf1323c');
   assert.match(body, /Pass `proposal` with `agentName` and `files`/);
   assert.match(body, /Never run `counterfact-labs` or `npx @counterfact-labs\/cli` in the shell/);
   assert.match(body, /then list every returned finding as the tool's text lists it, keeping its order and group headings/);
   assert.match(body, /Only after showing the full list, offer to fix the most serious finding/);
 });
 
-test('the skill uses returned run allowances and skips removed balance and queue tools', () => {
+test('the skill uses returned run allowances and keeps waiting-fix offers without balance calls', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   assert.ok(text.includes(runPolicy), 'run statements must preserve returned counts, resets and outcomes');
   const step = text.split('\n2. ')[1]?.split('\n3. ')[0] ?? '';
-  assert.equal(step, 'After sign-in, continue with the analysis permission check in step 3. `get_balance`, `waiting_fixes`, and `claim_fix` were removed; do not call them. Suggested fixes remain available through `get_finding`.');
-  assert.doesNotMatch(text, /call `get_balance`(?!\.)|call `waiting_fixes`|call `claim_fix` with|top-up|charged to your balance|free first analysis/);
-  assert.doesNotMatch(text, /Do not call `claim_fix` for new findings from an analysis/);
+  assert.match(step, /^After sign-in, call `waiting_fixes` if available\./);
+  assert.match(step, /Do not offer or claim items from another repository or with a missing `repoKey` or uncertain repository identity/);
+  assert.match(step, /Wait for the user's answer to that offer\. If they agree, call `claim_fix` with the selected matching item's `findingId` as `id`/);
+  assert.match(step, /Do not repeat a waiting-fix offer the user already accepted or declined in this conversation/);
+  assert.doesNotMatch(text, /call `get_balance`(?!\.)|top-up|charged to your balance|free first analysis/);
+  assert.match(text, /Do not call `claim_fix` for new findings from an analysis/);
 });
 
 test('background skill announces the job id, folder and estimated finish time while continuing user work', () => {
@@ -178,13 +181,14 @@ test('missing sign-in and unavailable run data use the approved notices', () => 
 });
 
 // These positions come from the shipped instructions, not an authored replay.
-test('the skill orders disclosure, sign-in, permission, preview, file display, consent and upload', () => {
+test('the skill orders disclosure, sign-in, waiting fixes, permission, preview, file display, consent and upload', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   const instructions = [
     'Before starting sign-in or the first analysis in a conversation, say:',
     '1. Inspect the available Counterfact tool schemas.',
     'call `sign_in`',
-    '2. After sign-in, continue with the analysis permission check',
+    '2. After sign-in, call `waiting_fixes`',
+    "3. If you haven't asked in this conversation",
     'call `preview_analysis`',
     "5. Show the agent's name and the full file list",
     'Ask: "Send these proposed files, any project files they import, and repository-wide files the analysis can read, for analysis?"',

@@ -4,7 +4,7 @@
 
 ## Current wording and approval — 2026-12-21
 
-Approved 2026-12-21 (Claude, by principle), under Arya's delegated language approval of 2026-12-18. Prices, tiers, and run counts remain as Arya approved them. This approval covers the ten pricing replacements in `skills/counterfact/SKILL.md`, the removal of waiting-fix offers, and the README changes below. It does not claim Arya personally approved these sentences.
+Approved 2026-12-21 (Claude, by principle), under Arya's delegated language approval of 2026-12-18. Prices, tiers, and run counts remain as Arya approved them. This approval covers the ten pricing replacements in `skills/counterfact/SKILL.md` and the README changes below. It does not claim Arya personally approved these sentences.
 
 Current user-facing sentences in the skill:
 
@@ -18,7 +18,7 @@ Current user-facing sentences in the skill:
 - "This analysis used 1 run."
 - "Plan page: {planUrl}"
 
-Every sentence above is Approved 2026-12-21 (Claude, by principle). The skill requires server-supplied values and confirmed run use before making use claims; it forwards unused or unknown outcomes without claiming use. It removes the free-first-analysis, balance, top-up, and waiting-fix wording. The redundant prohibition on claiming new findings is removed; step 2 already forbids the removed tool.
+Every sentence above is Approved 2026-12-21 (Claude, by principle). The skill requires server-supplied values and confirmed run use before making use claims; it forwards unused or unknown outcomes without claiming use. It removes the free-first-analysis, balance, and top-up wording. Only `get_balance` was removed from the MCP tools. The CLI restoration on `fix/restore-fix-tools` retains `waiting_fixes` and `claim_fix`; the skill preserves main's waiting-fix workflow, omitting only its `get_balance` call, and the prohibition on calling `claim_fix` for new findings from an analysis. The earlier removal of that guidance was an error, not part of the pricing change.
 
 README changes, all Approved 2026-12-21 (Claude, by principle):
 

@@ -13,7 +13,7 @@ const server = `#!${process.execPath}
 const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 const mode = process.env.FAKE_MCP_MODE;
-const version = mode === 'legacy' ? '0.2.9' : mode === 'terminal-preview' ? '0.2.11' : '1.2.3';
+const version = mode === 'legacy' ? '0.2.9' : mode === 'terminal-preview' ? '0.2.11' : mode === 'pinned-cli' ? '0.4.3' : '1.2.3';
 assert.deepEqual(process.argv.slice(2), mode === 'prefixed'
   ? ['-y', '--prefix=' + process.cwd(), '@counterfact-labs/cli@1.2.3', 'mcp']
   : ['-y', '@counterfact-labs/cli@' + version, 'mcp']);
@@ -49,8 +49,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(initialized, true);
     if (mode === 'missing-tool') { send(request.id, { tools: [] }); return; }
     if (!request.params?.cursor) {
-      const names = mode === 'new-cli'
-        ? ['get_finding', 'sign_in', 'sign_in_status', 'sign_in_with_code', 'preview_analysis']
+      const names = mode === 'new-cli' || mode === 'pinned-cli' || mode.startsWith('missing-fix-')
+        ? ['get_finding', 'sign_in', 'sign_in_status', 'sign_in_with_code', 'preview_analysis', 'waiting_fixes', 'claim_fix', ...(mode === 'pinned-cli' ? ['get_balance'] : [])]
+          .filter(name => mode !== 'missing-fix-' + name)
         : ['get_finding'];
       send(request.id, { tools: names.map(name => ({ name, inputSchema: { type: 'object' } })), nextCursor: 'page2' });
     } else {
@@ -87,12 +88,27 @@ test('starts the exact npm pin and completes initialize and paginated tools/list
   assert.match(result.stdout, /1\.2\.3.*2 required tools/);
 });
 
-test('the real skill works with the run-based CLI after balance and fix-queue tools are removed', t => {
+test('the real skill works with the run-based CLI without get_balance', t => {
   const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
   const result = run(t, 'new-cli', skill);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /7 required tools/);
+  assert.match(result.stdout, /9 required tools/);
 });
+
+test('the real skill tolerates the pinned CLI 0.4.3 with its legacy balance tool', t => {
+  const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
+  const result = run(t, 'pinned-cli', skill, ['-y', '@counterfact-labs/cli@0.4.3', 'mcp']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /0\.4\.3.*9 required tools/);
+});
+
+for (const tool of ['waiting_fixes', 'claim_fix']) {
+  test(`fails when the CLI omits ${tool}`, t => {
+    const result = run(t, 'missing-fix-' + tool, 'Use `get_finding`, `waiting_fixes`, and `claim_fix`. Do not call `get_balance`.');
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, new RegExp(`Missing required MCP tools: ${tool}\\.`));
+  });
+}
 
 test('removed-tool exclusions do not hide an unknown tool in the real skill', t => {
   const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');

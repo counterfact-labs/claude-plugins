@@ -8,9 +8,9 @@ import { cliPin } from './plugin-release.mjs';
 const root = process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url));
 const timeoutMs = Number(process.argv[3] ?? 120_000);
 
-// The run-based CLI removed these tools. The skill still names them to forbid
-// calling them, so those references are not requirements on the MCP server.
-const REMOVED_TOOLS = new Set(['get_balance', 'waiting_fixes', 'claim_fix']);
+// The run-based CLI removed get_balance. The skill still names it to forbid
+// calling it, so those references are not requirements on the MCP server.
+const REMOVED_TOOLS = new Set(['get_balance']);
 
 function skillTools(directory, tools = new Set()) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
