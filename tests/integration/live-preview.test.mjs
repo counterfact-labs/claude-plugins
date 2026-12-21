@@ -24,8 +24,10 @@ test('preview crosses the live adapter and console bridge without starting or re
     assert.equal(options.headers.authorization, 'Bearer fictional-key');
     requests.push(url.pathname);
     if (url.pathname === '/api/cli/checks/mode') return Response.json({ mode: 'local' });
-    assert.equal(url.pathname, '/api/cli/balance');
-    return Response.json({ freeAnalysisAvailable: false, balanceUsd: 12 });
+    assert.equal(url.pathname, '/api/cli/runs');
+    return Response.json({ plan: 'free', runsLeft: 2, runsPerPeriod: 3, period: 'month',
+      dailyLimit: 1, runsLeftToday: 1, resetsAt: '2027-01-01T08:00:00.000Z',
+      planUrl: 'https://app.counterfactlabs.com/account#plan' });
   });
   const budget = { used: 0, cap: 5_000_000 };
   bridge = await startBridge({ key: 'fictional-key', budget, folder: root });
@@ -36,15 +38,15 @@ const { createInterface } = require('node:readline');
 createInterface({input:process.stdin}).on('line', async line => {
   const q = JSON.parse(line);
   const mode = await fetch('https://app.counterfactlabs.com/api/cli/checks/mode').then(r=>r.json());
-  const balance = await fetch('https://app.counterfactlabs.com/api/cli/balance').then(r=>r.json());
+  const runs = await fetch('https://app.counterfactlabs.com/api/cli/runs').then(r=>r.json());
   const result = {files:q.params.arguments.proposal.files.map(f=>({...f,bytes:16})),totalBytes:16,
-    cost:{free:balance.freeAnalysisAvailable,balanceUsd:balance.balanceUsd},notices:[mode.mode]};
+    runs,notices:[mode.mode]};
   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result:{structuredContent:result,content:[]}})+'\\n');
 });
 `);
   chmodSync(npm, 0o755);
   const child = spawn(process.execPath, [new URL('../../scripts/live-agent-mcp.mjs', import.meta.url).pathname,
-    '-y', '@counterfact-labs/cli@latest', 'mcp'], {
+    '-y', '@counterfact-labs/cli@0.4.4', 'mcp'], {
     cwd: root, env: { ...process.env, LIVE_AGENT_REAL_NPX: npm, LIVE_AGENT_BRIDGE: bridge.url,
       LIVE_AGENT_TOKEN: bridge.token }, stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -62,11 +64,13 @@ createInterface({input:process.stdin}).on('line', async line => {
   const [line] = await response;
   assert.deepEqual(JSON.parse(line), { jsonrpc: '2.0', id: 1, result: { structuredContent: {
     files: [{ path: 'prompt.md', role: 'prompt', bytes: 16 }], totalBytes: 16,
-    cost: { free: false, balanceUsd: 12 }, notices: ['local'],
+    runs: { plan: 'free', runsLeft: 2, runsPerPeriod: 3, period: 'month',
+      dailyLimit: 1, runsLeftToday: 1, resetsAt: '2027-01-01T08:00:00.000Z',
+      planUrl: 'https://app.counterfactlabs.com/account#plan' }, notices: ['local'],
   }, content: [] } });
   const [code] = await closed;
   assert.equal(code, 0, stderr);
-  assert.deepEqual(requests, ['/api/cli/checks/mode', '/api/cli/balance']);
+  assert.deepEqual(requests, ['/api/cli/checks/mode', '/api/cli/runs']);
   assert.equal(bridge.state.attempts, 0);
   assert.equal(bridge.state.reservationRequests, 0);
   assert.equal(bridge.state.reservations.size, 0);

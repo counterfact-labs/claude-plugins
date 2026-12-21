@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 const probes = await import('./live-agent-probes.mjs').catch(() => ({}));
-const run = async (args, help = 'Usage: analyze --max-dollars', refusal = { code: 1, stdout: "This analysis costs more than the limit you set, so it didn't start. Nothing was charged.", stderr: '' }) => args.includes('--help') ? { code: 0, stdout: help, stderr: '' } : refusal;
+const run = async (args, help = 'Usage: analyze --max-dollars', refusal = { code: 1, stdout: "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run.", stderr: '' }) => args.includes('--help') ? { code: 0, stdout: help, stderr: '' } : refusal;
 async function cap(options = {}) {
   assert.equal(typeof probes.overCapProbe, 'function', 'free cap probe must exist');
   return probes.overCapProbe({ run: args => run(args), safe: () => true, ...options });
@@ -11,10 +11,14 @@ test('over-cap probe skips with a reason only when this CLI help lacks the flag'
 });
 test('over-cap probe requires the real terminal refusal, exit 1, and a safely released reservation', async () => {
   assert.equal((await cap()).pass, true);
-  for (const reply of [{ code: 0, stdout: 'Analysis completed' }, { code: 2, stdout: "This analysis costs more than the limit you set, so it didn't start. Nothing was charged." }, { code: 1, stdout: 'Network error' }, { code: 1, stdout: 'unknown option --max-dollars' }]) {
+  for (const reply of [{ code: 0, stdout: 'Analysis completed' }, { code: 2, stdout: "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run." }, { code: 1, stdout: 'Network error' }, { code: 1, stdout: 'unknown option --max-dollars' }]) {
     assert.equal((await cap({ run: args => run(args, undefined, reply) })).pass, false);
   }
   assert.equal((await cap({ safe: () => false })).pass, false);
+});
+test('over-cap probe rejects the obsolete balance-based refusal', async () => {
+  const refusal = { code: 1, stdout: "This analysis costs more than the limit you set, so it didn't start. Nothing was charged.", stderr: '' };
+  assert.equal((await cap({ run: args => run(args, undefined, refusal) })).pass, false);
 });
 test('over-cap probe recognizes the approved run-based refusal and still requires exit 1 and safe release', async () => {
   const refusal = { code: 1, stdout: "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run.", stderr: '' };
