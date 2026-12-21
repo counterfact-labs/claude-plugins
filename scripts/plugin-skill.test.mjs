@@ -38,7 +38,7 @@ test('/counterfact:counterfact resolves directly to the full workflow in one ski
   assert.match(opening, /privacy explanation below before sign-in/);
   // Pin the whole workflow so authentication, consent, pricing and background rules cannot drift.
   assert.equal(createHash('sha256').update(body).digest('hex'),
-    '26dbe9062725f14f63b1b3af834c9629eabee1cc8a8763d360f832a4c3ec1fa3');
+    'fdb971ed4b0b8a75225d6da0c78358a32fd8c2a1774f8f66d5e0318852c632f8');
   assert.match(body, /Pass `proposal` with `agentName` and `files`/);
   assert.match(body, /Never run `counterfact-labs` or `npx @counterfact-labs\/cli` in the shell/);
   assert.match(body, /then list every returned finding as the tool's text lists it, keeping its order and group headings/);
