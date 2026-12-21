@@ -49,7 +49,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     assert.equal(initialized, true);
     if (mode === 'missing-tool') { send(request.id, { tools: [] }); return; }
     if (!request.params?.cursor) {
-      send(request.id, { tools: [{ name: 'get_finding', inputSchema: { type: 'object' } }], nextCursor: 'page2' });
+      const names = mode === 'new-cli'
+        ? ['get_finding', 'sign_in', 'sign_in_status', 'sign_in_with_code', 'preview_analysis']
+        : ['get_finding'];
+      send(request.id, { tools: names.map(name => ({ name, inputSchema: { type: 'object' } })), nextCursor: 'page2' });
     } else {
       assert.equal(request.params.cursor, 'page2');
       send(request.id, { tools: [{ name: 'analyze_agent', inputSchema: { type: 'object' } }, { name: 'analysis_status', inputSchema: { type: 'object' } }] });
@@ -82,6 +85,20 @@ test('starts the exact npm pin and completes initialize and paginated tools/list
   const result = run(t);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /1\.2\.3.*2 required tools/);
+});
+
+test('the real skill works with the run-based CLI after balance and fix-queue tools are removed', t => {
+  const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
+  const result = run(t, 'new-cli', skill);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /7 required tools/);
+});
+
+test('removed-tool exclusions do not hide an unknown tool in the real skill', t => {
+  const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
+  const result = run(t, 'new-cli', skill + '\nUse `unknown_tool`.');
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Missing required MCP tools: unknown_tool\./);
 });
 
 test('background permission rules in the real skill name tools through either server prefix', t => {
@@ -156,14 +173,14 @@ test('discovers new skill tool references rather than using a fixed tool allowli
   assert.match(result.stderr, /Missing.*new_tool/);
 });
 
-test('an older CLI can omit preview_analysis while the skill retains its proposal and balance fallback', (t) => {
-  const result = run(t, 'legacy', 'Use `get_finding` and `analyze_agent`. If available, call `preview_analysis`; otherwise show proposed files and balance.', ['-y', '@counterfact-labs/cli@0.2.9', 'mcp']);
+test('an older CLI can omit preview_analysis while the skill retains its proposal and general pricing fallback', (t) => {
+  const result = run(t, 'legacy', 'Use `get_finding` and `analyze_agent`. If available, call `preview_analysis`; otherwise show proposed files and general plan pricing.', ['-y', '@counterfact-labs/cli@0.2.9', 'mcp']);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /2 required tools/);
 });
 
 test('CLI 0.2.11, whose preview is terminal-only, can omit preview_analysis', (t) => {
-  const result = run(t, 'terminal-preview', 'Use `get_finding` and `analyze_agent`. If available, call `preview_analysis`; otherwise show proposed files and balance.', ['-y', '@counterfact-labs/cli@0.2.11', 'mcp']);
+  const result = run(t, 'terminal-preview', 'Use `get_finding` and `analyze_agent`. If available, call `preview_analysis`; otherwise show proposed files and general plan pricing.', ['-y', '@counterfact-labs/cli@0.2.11', 'mcp']);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /2 required tools/);
 });

@@ -34,6 +34,8 @@ const skill = readFileSync(new URL('skills/counterfact/SKILL.md', root), 'utf8')
 const baseUrl = 'https://console.example.test';
 const topUpUrl = baseUrl + '/account#balance';
 
+// These characterize the installed 0.4.3 CLI until the coordinated CLI release.
+// The updated skill must never invoke its legacy balance tool.
 async function mcp(t, { tool = 'get_balance', signedIn = true, response = undefined, status = 200 }) {
   const home = mkdtempSync(join(tmpdir(), 'fictional-pricing-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -69,14 +71,14 @@ async function mcp(t, { tool = 'get_balance', signedIn = true, response = undefi
   return { result: envelope.result, requests };
 }
 
-test('pinned CLI free balance survives a text-only MCP consumer', async t => {
+test('pinned CLI legacy free balance survives a text-only MCP consumer', async t => {
   const { result, requests } = await mcp(t, { response: { balanceMicro: 0, topUpUrl, freeAnalysisAvailable: true } });
   assert.equal(result.isError, false);
   assert.equal(result.structuredContent.freeAnalysisAvailable, true);
   const textOnly = result.content[0].text;
   assert.equal(textOnly, 'Balance: $0\nYour first analysis is free.\nTop up: ' + topUpUrl + '\n');
   assert.equal(result.structuredContent.text, textOnly);
-  assert.match(skill, /If `freeAnalysisAvailable` is true or the result text says "Your first analysis is free\.", say: "This analysis is free\."/);
+  assert.match(skill, /`get_balance`, `waiting_fixes`, and `claim_fix` were removed; do not call them/);
   assert.equal(requests.length, 1);
   t.diagnostic(JSON.stringify(result));
 });
@@ -93,26 +95,23 @@ for (const eligibility of [false, undefined]) {
   });
 }
 
-test('an unknown sign-in cost question can resolve signed-out state without a balance request', async t => {
-  assert.match(skill, /For a cost question with unknown sign-in state, call `sign_in_status` first without `path` or `wait`\./);
-  assert.match(skill, /Call `get_balance` only when signed in/);
+test('an unknown sign-in pricing question resolves signed-out state without a balance request', async t => {
+  assert.match(skill, /For a pricing question with unknown sign-in state, call `sign_in_status` first without `path` or `wait`\./);
+  assert.match(skill, /Do not call `get_balance`\./);
   const { result, requests } = await mcp(t, { tool: 'sign_in_status', signedIn: false });
   assert.equal(result.isError, false);
   assert.equal(result.structuredContent.signedIn, false);
   assert.equal(result.content[0].text, 'Not signed in.');
   assert.deepEqual(requests, []);
   const reply = skill.match(/Before sign-in, say: "([^"]+)"/)?.[1] ?? '';
-  assert.match(reply, /first analysis on a new workspace is free/);
-  assert.match(reply, /later analyses are charged to your balance/);
+  assert.equal(reply, 'The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20.');
 });
 
-test('a signed-in balance failure returns an error without claiming free eligibility', async t => {
+test('a pinned CLI legacy balance failure returns an error without claiming free eligibility', async t => {
   const { result, requests } = await mcp(t, { response: { error: 'Fictional balance service unavailable.' }, status: 503 });
   assert.equal(result.isError, true);
   assert.notEqual(result.structuredContent.exitCode, 0);
   assert.match(result.content[0].text, /Fictional balance service unavailable\./);
   assert.equal(Object.hasOwn(result.structuredContent, 'freeAnalysisAvailable'), false);
   assert.equal(requests.length, 1);
-  assert.match(skill, /If `get_balance` fails for a signed-in user, show the returned message and do not guess the cost\./);
-  assert.doesNotMatch(skill, /If `get_balance` fails[^\n]*or start an analysis/);
 });

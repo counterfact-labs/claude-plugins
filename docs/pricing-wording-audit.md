@@ -1,5 +1,41 @@
 # Pricing wording audit
 
+> Superseded: the November 4 proposal below is a historical record of balance billing. The current Free plan wording is approved as recorded here; it is not awaiting Arya.
+
+## Current wording and approval — 2026-12-21
+
+Approved 2026-12-21 (Claude, by principle), under Arya's delegated language approval of 2026-12-18. Prices, tiers, and run counts remain as Arya approved them. This approval covers the ten pricing replacements in `skills/counterfact/SKILL.md`, the removal of waiting-fix offers, and the README changes below. It does not claim Arya personally approved these sentences.
+
+Current user-facing sentences in the skill:
+
+- "The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20."
+- "This account has {runsLeft} of {runsPerPeriod} runs left this month, at most {dailyLimit} a day. Runs reset on {Month D}."
+- "This account has {runsLeft} of {runsPerPeriod} runs left in this billing period. Runs reset on {Month D}."
+- "This account has no run limit."
+- "Sign in to see how many runs are left."
+- "Counterfact couldn't check how many runs are left."
+- "This analysis used 1 run, and {runsLeft} of {runsPerPeriod} runs are left this {month or billing period}."
+- "This analysis used 1 run."
+- "Plan page: {planUrl}"
+
+Every sentence above is Approved 2026-12-21 (Claude, by principle). The skill requires server-supplied values and confirmed run use before making use claims; it forwards unused or unknown outcomes without claiming use. It removes the free-first-analysis, balance, top-up, and waiting-fix wording. The redundant prohibition on claiming new findings is removed; step 2 already forbids the removed tool.
+
+README changes, all Approved 2026-12-21 (Claude, by principle):
+
+| Previous text | Current text |
+| --- | --- |
+| "When you ask for an analysis, Claude runs it; a new workspace's first analysis is free, and later analyses are charged to your balance. If your balance doesn't cover it, Claude shows a link to top up; prices are on the top-up page." | "When you ask for an analysis, Claude runs it. The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20." |
+| "Closing the session stops an unfinished analysis, which may still be charged." | "Closing the session stops an unfinished analysis, which may still use a run." |
+| "`default_tools_approval_mode = "approve"` lets Codex call Counterfact's tools, including the paid `analyze_agent`, without asking each time." | "`default_tools_approval_mode = "approve"` lets Codex call Counterfact's tools, including `analyze_agent`, without asking each time." |
+
+The consent notice naming Anthropic and the CLI 0.4.3 pin are unchanged. Plugin 0.4.4 is required by the skill-change version gate. This change must ship with the CLI release carrying the Free plan tools and wording; merging to main automatically publishes unless `PLUGIN_AUTO_RELEASE=false`. Do not merge this ahead of that coordinated pin change.
+
+The live price-limit probe accepts the approved sentence "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run." It also accepts the existing pinned CLI's refusal during this transition, while requiring exit 1 and verified release without model work. The CLI implementation lives in counterfact-local, outside this plugin repository.
+
+Kept-results guidance, if reused in plugin documentation, must say "Your results are kept on this computer. Your next analysis in this folder tries to save them first, using 1 run if accepted." This wording is Approved 2026-12-21 (Claude, by principle). A server-accepted resend uses 1 run; do not promise a resend without using another run. No resend or unverified "didn't use a run" claim is added to the skill or README.
+
+## Historical proposal — superseded
+
 Prepared on 2026-11-04. Wording below awaits Arya's approval; this document does not record approval. Only the requested README sentence and skill pricing instructions are implemented. Other wording below is proposed, not applied. No publication or paid action was performed.
 
 The read-only counterfact-local audit used `origin/main` at `13f8653d19d23008c9ac0ff1107b32d0ff5bbd8f`, using `git show` and `git grep` in `/home/user/code/counterfact-local`. That revision already mentions the free first analysis in all three `analyze_agent` descriptions and in `get_balance`; it does not call `analyze_agent` “paid”. Its `sign_in_status` result does not mention price or return free-analysis availability. The plugin still starts CLI 0.2.9. Its locally cached published package was also inspected and its MCP handler exercised with fake API responses: a free result includes `freeAnalysisAvailable: true` and the text "Your first analysis is free."; false or absent eligibility omits the structured flag and the free sentence. Both forms repeat the terminal text in `structuredContent.text`. The balance endpoint is a GET. The skill accepts either the true flag or the free sentence, including when the client exposes only text.

@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const costQuestionRouting = 'For a cost question with unknown sign-in state, call `sign_in_status` first without `path` or `wait`. If signed out, or if that call fails, give the before-sign-in pricing sentence below as general pricing; on failure also show the returned message. Call `get_balance` only when signed in, and do not start sign-in or an analysis just to answer a cost question.';
-const beforeSignInPricing = 'Before sign-in, say: "The first analysis on a new workspace is free; later analyses are charged to your balance, with prices on the top-up page." Never describe the cost as only "it costs money".';
-const balancePolicy = 'After sign-in and before each analysis, call `get_balance`. When `preview_analysis` is available, use its result for the files that may be sent, whether this analysis is free, and the balance. If `cost.free` is true, say: "This analysis is free." Show `cost.balanceUsd` when present, otherwise the balance from `get_balance`, and the returned top-up link. If `cost.free` is false, say: "This analysis is charged to your balance; prices are on the top-up page." For cost questions without a preview, or when `preview_analysis` is unavailable, describe the cost from `get_balance` as follows. If `freeAnalysisAvailable` is true or the result text says "Your first analysis is free.", say: "This analysis is free." Otherwise, show the returned balance and top-up link, and say: "This analysis is charged to your balance; prices are on the top-up page." If `get_balance` fails for a signed-in user, show the returned message and do not guess the cost. Also use `get_balance` when the user asks about their balance or needs a top-up link.';
+const pricingQuestionRouting = "For a pricing question with unknown sign-in state, call `sign_in_status` first without `path` or `wait`. If signed out, or if that call fails, give the before-sign-in pricing sentence below as general pricing; on failure also show the returned message. When signed in, the agent selection is known, and `preview_analysis` is available, use `preview_analysis` to read the returned `runs` and notices without starting an analysis. Do not start sign-in or an analysis just to answer a pricing question. If no agent selection is known or `preview_analysis` is unavailable, give general pricing without guessing the account's runs left. Do not call `get_balance`.";
+const beforeSignInPricing = "Before sign-in, say: \"The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20.\"";
+const runPolicy = "Use the latest `preview_analysis` result for the files that may be sent and the account's run allowance. Show its returned text, including the reset date, without changing or decrementing the counts. Free preview wording is \"This account has {runsLeft} of {runsPerPeriod} runs left this month, at most {dailyLimit} a day. Runs reset on {Month D}.\" Subscription preview wording is \"This account has {runsLeft} of {runsPerPeriod} runs left in this billing period. Runs reset on {Month D}.\" For an internal plan, say \"This account has no run limit.\" Missing sign-in uses \"Sign in to see how many runs are left.\" Unavailable run data uses \"Counterfact couldn't check how many runs are left.\" When the tool confirms this analysis used a run and supplies remaining counts, show \"This analysis used 1 run, and {runsLeft} of {runsPerPeriod} runs are left this {month or billing period}.\" When only confirmed use is known, show \"This analysis used 1 run.\" For unused or unknown outcomes, show the returned outcome without claiming a run was used. Substitute only values returned by the tool. Show a refusal exactly as returned and print \"Plan page: {planUrl}\" once when a validated plan link is supplied. Do not infer counts, eligibility, or a reset date. Do not call `get_balance`.";
 
 function files(directory) {
   if (!existsSync(directory)) return [];
@@ -38,20 +38,20 @@ test('/counterfact:counterfact resolves directly to the full workflow in one ski
   assert.match(opening, /privacy explanation below before sign-in/);
   // Pin the whole workflow so authentication, consent, pricing and background rules cannot drift.
   assert.equal(createHash('sha256').update(body).digest('hex'),
-    'fdb971ed4b0b8a75225d6da0c78358a32fd8c2a1774f8f66d5e0318852c632f8');
+    '3bfbc26af865be8016c75d81c8d353a57b820b521ed4311c5a12b13a9570351f');
   assert.match(body, /Pass `proposal` with `agentName` and `files`/);
   assert.match(body, /Never run `counterfact-labs` or `npx @counterfact-labs\/cli` in the shell/);
   assert.match(body, /then list every returned finding as the tool's text lists it, keeping its order and group headings/);
   assert.match(body, /Only after showing the full list, offer to fix the most serious finding/);
 });
 
-test('the skill requires get_balance after sign-in before analysis or describing cost', () => {
+test('the skill uses returned run allowances and skips removed balance and queue tools', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.ok(text.includes(balancePolicy), 'cost statements must use the returned free availability, balance and top-up link');
-  const balanceStep = text.indexOf('2. After sign-in, call `get_balance`');
-  assert.ok(balanceStep > text.indexOf('1. Inspect the available Counterfact tool schemas.'));
-  assert.ok(balanceStep < text.indexOf('4. Before every analysis'));
-  assert.doesNotMatch(text, /Each call runs one analysis and charges the user's balance at the listed price/);
+  assert.ok(text.includes(runPolicy), 'run statements must preserve returned counts, resets and outcomes');
+  const step = text.split('\n2. ')[1]?.split('\n3. ')[0] ?? '';
+  assert.equal(step, 'After sign-in, continue with the analysis permission check in step 3. `get_balance`, `waiting_fixes`, and `claim_fix` were removed; do not call them. Suggested fixes remain available through `get_finding`.');
+  assert.doesNotMatch(text, /call `get_balance`(?!\.)|call `waiting_fixes`|call `claim_fix` with|top-up|charged to your balance|free first analysis/);
+  assert.doesNotMatch(text, /Do not call `claim_fix` for new findings from an analysis/);
 });
 
 test('background skill announces the job id, folder and estimated finish time while continuing user work', () => {
@@ -72,10 +72,10 @@ test('background skill prevents duplicate analyses and treats running replies as
   assert.match(text, /A running reply is not a final result and does not need a missing-file-list warning/);
 });
 
-test('background skill applies every result rule to final status including charge information', () => {
+test('background skill applies every result rule to final status including run information', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   assert.match(text, /Apply every result, file-disclosure, refusal, candidate-folder, finding, and fix-offer rule in this skill to the final `analysis_status` result exactly as to an `analyze_agent` result; use that final result wherever these rules name the `analyze_agent` result/);
-  assert.match(text, /Show any returned charge information/);
+  assert.match(text, /Show any returned run information/);
 });
 
 test('background skill falls back to analyze_agent results and blocking cancellation for older CLIs', () => {
@@ -87,7 +87,7 @@ test('background skill falls back to analyze_agent results and blocking cancella
 test('background skill discloses session interruption and repeats consent only on a user-requested retry', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   assert.match(text, /Background analyses run in the current coding agent session; closing that session stops an unfinished analysis/);
-  assert.match(text, /Show any returned interruption and charge information; an interrupted analysis may still be charged/);
+  assert.match(text, /Show any returned interruption and run information; an interrupted analysis may still use a run/);
   assert.match(text, /Run an analysis again only when the user asks, repeating the consent flow above/);
 });
 
@@ -114,10 +114,9 @@ test('background skill recognizes status permission in all CLI settings scopes a
   assert.match(step, /any of these files grants status permission/);
 });
 
-test('the skill explains free availability before sign-in without a price approval prompt', () => {
+test('the skill explains the Free plan and paid tiers before sign-in without price approval', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   assert.ok(text.includes(beforeSignInPricing));
-  assert.match(text, /don't ask them to approve a price first/);
   assert.match(text, /Never pass `confirm` or a price-approval flag/);
   assert.doesNotMatch(text, /without asking for approval of the list|Never call a preview tool/);
 });
@@ -131,7 +130,7 @@ test('every analysis previews its selection and waits for file-sharing consent, 
   assert.match(preview, /same selection and proposal/);
   assert.match(preview, /available tool schema/);
   assert.match(consent, /full file list returned by `preview_analysis`/);
-  assert.match(consent, /whether the analysis is free and the balance/);
+  assert.match(consent, /returned run-allowance text exactly as returned/);
   assert.match(consent, /labeled "Files that may be sent:"/);
   assert.match(consent, /including imported and repository-wide files/);
   assert.match(consent, /analysis may send a subset/);
@@ -143,9 +142,9 @@ test('every analysis previews its selection and waits for file-sharing consent, 
   assert.match(consent, /repeat steps 4 and 5/);
 });
 
-test('older CLIs disclose a proposed list and balance, while preview errors stop the upload', () => {
+test('older CLIs disclose proposed files and general pricing, while preview errors stop upload', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.match(text, /If `preview_analysis` is unavailable[^\n]*proposal's file list[^\n]*proposed[^\n]*balance/);
+  assert.match(text, /If `preview_analysis` is unavailable[^\n]*proposal's file list[^\n]*general plan pricing without guessing how many runs are left/);
   assert.match(text, /if `preview_analysis` fails, show the returned message and stop/);
   assert.match(text, /Do not treat a failed preview as an unavailable tool/);
 });
@@ -159,31 +158,33 @@ test('results disclose the returned files and never substitute the proposed list
   assert.match(results, /Never present the proposal or preview as proof of what was sent/);
 });
 
-test('a cost question checks unknown sign-in state before any account-specific balance read', () => {
+test('a pricing question checks sign-in and uses previews only with a known selection', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.ok(text.includes(costQuestionRouting), 'cost questions need their own sign-in status route');
-  assert.ok(text.indexOf(costQuestionRouting) < text.indexOf('When the user asks for an analysis:'));
+  assert.ok(text.includes(pricingQuestionRouting), 'pricing questions need their own sign-in status route');
+  assert.ok(text.indexOf(pricingQuestionRouting) < text.indexOf('When the user asks for an analysis:'));
 });
 
-test('free eligibility can come from the balance text when the structured flag is absent', () => {
+test('run text preserves server values rather than inferring or decrementing counts', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.match(text, /If `freeAnalysisAvailable` is true or the result text says "Your first analysis is free\.", say: "This analysis is free\."/);
+  assert.match(text, /Show its returned text, including the reset date, without changing or decrementing the counts/);
+  assert.match(text, /Substitute only values returned by the tool/);
+  assert.match(text, /Do not infer counts, eligibility, or a reset date/);
 });
 
-test('a balance failure limits cost claims for signed-in users without blocking a requested analysis', () => {
+test('missing sign-in and unavailable run data use the approved notices', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.match(text, /If `get_balance` fails for a signed-in user, show the returned message and do not guess the cost\./);
-  assert.doesNotMatch(text, /If `get_balance` fails[^\n]*or start an analysis/);
+  assert.ok(text.includes('Missing sign-in uses "Sign in to see how many runs are left."'));
+  assert.ok(text.includes('Unavailable run data uses "Counterfact couldn\'t check how many runs are left."'));
 });
 
 // These positions come from the shipped instructions, not an authored replay.
-test('the skill orders disclosure, sign-in, balance, preview, file display, consent and upload', () => {
+test('the skill orders disclosure, sign-in, permission, preview, file display, consent and upload', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   const instructions = [
     'Before starting sign-in or the first analysis in a conversation, say:',
     '1. Inspect the available Counterfact tool schemas.',
     'call `sign_in`',
-    '2. After sign-in, call `get_balance`',
+    '2. After sign-in, continue with the analysis permission check',
     'call `preview_analysis`',
     "5. Show the agent's name and the full file list",
     'Ask: "Send these proposed files, any project files they import, and repository-wide files the analysis can read, for analysis?"',
@@ -203,7 +204,7 @@ test('the skill orders disclosure, sign-in, balance, preview, file display, cons
 test('the preview contract names every agreed field and shows notices', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   const preview = text.split('\n4. ')[1]?.split('\n5. ')[0] ?? '';
-  for (const field of ['files', 'path', 'bytes', 'role', 'totalBytes', 'cost', 'free', 'balanceUsd', 'notices']) {
+  for (const field of ['files', 'path', 'bytes', 'role', 'totalBytes', 'runs', 'plan', 'runsLeft', 'runsPerPeriod', 'period', 'runsLeftToday', 'dailyLimit', 'resetsAt', 'planUrl', 'notices']) {
     assert.ok(preview.includes('`' + field + '`'), 'missing preview field: ' + field);
   }
   assert.match(preview, /uploads nothing and reserves nothing/);
@@ -216,16 +217,17 @@ test('fallback consent includes imports and repository-wide files', () => {
   assert.match(text, /Ask: "Send these proposed files, any project files they import, and repository-wide files the analysis can read, for analysis\?"/);
 });
 
-test('a paid preview uses the balance sentence without claiming free eligibility', () => {
+test('run outcomes distinguish confirmed use from unused or unknown results', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.match(text, /If `cost.free` is false, say: "This analysis is charged to your balance; prices are on the top-up page\."/);
-  assert.match(text, /Do not infer a price from the balance/);
+  assert.ok(text.includes('When the tool confirms this analysis used a run and supplies remaining counts, show "This analysis used 1 run, and {runsLeft} of {runsPerPeriod} runs are left this {month or billing period}."'));
+  assert.ok(text.includes('When only confirmed use is known, show "This analysis used 1 run."'));
+  assert.match(text, /For unused or unknown outcomes, show the returned outcome without claiming a run was used/);
 });
 
-test('option A uses free status and balance without estimate handling', () => {
+test('run refusals preserve the returned message and show a validated plan link once', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
-  assert.ok(text.includes('If `cost.free` is true, say: "This analysis is free."'));
-  assert.match(text, /Show `cost.balanceUsd` when present, otherwise the balance from `get_balance`, and the returned top-up link/);
+  assert.ok(text.includes('Show a refusal exactly as returned and print "Plan page: {planUrl}" once when a validated plan link is supplied.'));
+  assert.match(text, /If no runs are left, show the returned message/);
   assert.doesNotMatch(text, /estimateUsd|Estimated cost:|estimated cost/);
 });
 
@@ -255,9 +257,9 @@ test('coding-agent instructions are excluded only from the proposal, not the may
 });
 
 
-test('a sign-in notice takes precedence over the preview free flag and consent', () => {
+test('a sign-in notice takes precedence over the run allowance and consent', () => {
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   const consent = text.split('\n5. ')[1]?.split('\n6. ')[0] ?? '';
-  assert.match(consent, /If a preview notice asks the user to sign in, show that notice and repeat step 1 before stating free or paid status or asking for file consent/);
+  assert.match(consent, /If a preview notice asks the user to sign in, show that notice and repeat step 1 before stating the account's run allowance or asking for file consent/);
   assert.match(consent, /after sign-in, repeat steps 4 and 5/);
 });

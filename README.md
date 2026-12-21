@@ -21,9 +21,9 @@ Requires Node.js 22 or later.
 
 The plugin uses `https://app.counterfactlabs.com` by default. Run the login command again after moving from the old address; saved sign-in belongs to the server address.
 
-When you ask for an analysis, Claude runs it; a new workspace's first analysis is free, and later analyses are charged to your balance. If your balance doesn't cover it, Claude shows a link to top up; prices are on the top-up page. Claude tells you the estimated finish time and keeps working on your other requests while the analysis runs. It checks progress when you ask and after the estimated time. After results, Claude shows the full-results link and every finding, then offers to fix the most serious finding, preferring ones that affect the agent's users. It uses the finding's explanation, quoted lines, and suggested fixes. After edits, it suggests an analysis and waits for you to ask for it.
+When you ask for an analysis, Claude runs it. The Free plan includes 3 runs a month, at most 1 a day. You can upgrade to 10 runs a month for $10 or 30 runs a month for $20. Claude tells you the estimated finish time and keeps working on your other requests while the analysis runs. It checks progress when you ask and after the estimated time. After results, Claude shows the full-results link and every finding, then offers to fix the most serious finding, preferring ones that affect the agent's users. It uses the finding's explanation, quoted lines, and suggested fixes. After edits, it suggests an analysis and waits for you to ask for it.
 
-The plugin starts `npx -y --prefix="${CLAUDE_PLUGIN_ROOT}" @counterfact-labs/cli@0.4.3 mcp` on your computer (an exact version, updated when the plugin adopts a new CLI release). Analyses run in the background in your current Claude Code session. Closing the session stops an unfinished analysis, which may still be charged. If it stops, ask Claude to run it again when you're ready. Results appear on the project's findings page at the link Claude shows. The plugin version also advances for skill changes without changing the CLI pin, so `claude plugin update counterfact@counterfact-labs` picks up those releases.
+The plugin starts `npx -y --prefix="${CLAUDE_PLUGIN_ROOT}" @counterfact-labs/cli@0.4.3 mcp` on your computer (an exact version, updated when the plugin adopts a new CLI release). Analyses run in the background in your current Claude Code session. Closing the session stops an unfinished analysis, which may still use a run. If it stops, ask Claude to run it again when you're ready. Results appear on the project's findings page at the link Claude shows. The plugin version also advances for skill changes without changing the CLI pin, so `claude plugin update counterfact@counterfact-labs` picks up those releases.
 
 ## Codex
 
@@ -39,7 +39,7 @@ tool_timeout_sec = 900
 default_tools_approval_mode = "approve"
 ```
 
-`default_tools_approval_mode = "approve"` lets Codex call Counterfact's tools, including the paid `analyze_agent`, without asking each time.
+`default_tools_approval_mode = "approve"` lets Codex call Counterfact's tools, including `analyze_agent`, without asking each time.
 Then ask Codex to analyze your agent.
 
 The analysis runs on your computer. Model requests are encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis. Your sign-in token; your repository's remote address, branch and commit; the agent folder's name and path within the repository, and whether it has uncommitted changes; file names and sizes; and findings with code quotes are sent to the Counterfact web console.

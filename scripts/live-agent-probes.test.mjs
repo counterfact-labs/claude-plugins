@@ -16,6 +16,12 @@ test('over-cap probe requires the real terminal refusal, exit 1, and a safely re
   }
   assert.equal((await cap({ safe: () => false })).pass, false);
 });
+test('over-cap probe recognizes the approved run-based refusal and still requires exit 1 and safe release', async () => {
+  const refusal = { code: 1, stdout: "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run.", stderr: '' };
+  assert.equal((await cap({ run: args => run(args, undefined, refusal) })).pass, true);
+  assert.equal((await cap({ run: args => run(args, undefined, { ...refusal, code: 2 }) })).pass, false);
+  assert.equal((await cap({ run: args => run(args, undefined, refusal), safe: () => false })).pass, false);
+});
 test('over-cap probe skips a verified beta reservation after release even if the fake token makes the CLI fail', async () => {
   for (const throws of [false, true]) {
     const result = await cap({ betaFree: () => true, run: async args => {

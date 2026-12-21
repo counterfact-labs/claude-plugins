@@ -6,8 +6,16 @@ import { Transform } from 'node:stream';
 export function fakeMcp({ previewAvailable = true, free = true, textOnly = false,
   previewError = false, expiredPreview = false, resultFiles = true, signedIn = false, resultKind = 'findings' } = {}) {
   const calls = [];
-  const tools = ['sign_in_status', 'sign_in', 'sign_in_with_code', 'get_balance',
+  const tools = ['sign_in_status', 'sign_in', 'sign_in_with_code',
     ...(previewAvailable ? ['preview_analysis'] : []), 'analyze_agent'];
+  const runs = free
+    ? { plan: 'free', runsLeft: 2, runsPerPeriod: 3, period: 'month', runsLeftToday: 1, dailyLimit: 1,
+      resetsAt: '2027-01-01T08:00:00.000Z', planUrl: 'https://console.example.test/account#plan' }
+    : { plan: 'paid', runsLeft: 26, runsPerPeriod: 30, period: 'billing_period', runsLeftToday: null, dailyLimit: null,
+      resetsAt: '2027-01-01T08:00:00.000Z', planUrl: 'https://console.example.test/account#plan' };
+  const allowance = free
+    ? 'This account has 2 of 3 runs left this month, at most 1 a day. Runs reset on January 1.'
+    : 'This account has 26 of 30 runs left in this billing period. Runs reset on January 1.';
   const server = new Transform({
     transform(chunk, _encoding, done) {
       try {
@@ -39,29 +47,31 @@ export function fakeMcp({ previewAvailable = true, free = true, textOnly = false
             text = 'Signed in.';
           } else {
             assert.ok(signedIn, 'account tools require sign-in');
-            if (name === 'get_balance') text = 'Balance: $12\n' + (free ? 'Your first analysis is free.\n' : '') + 'Top up: https://console.example.test/account#balance';
-            else if (name === 'preview_analysis') {
+            if (name === 'preview_analysis') {
               payload = {
                 files: [{ path: 'prompt.md', bytes: 16, role: 'prompt' },
                   { path: 'lib/runtime.ts', bytes: 32, role: 'model-calling code' },
                   { path: 'AGENTS.md', bytes: 24, role: 'other' }],
                 totalBytes: 72,
-                cost: /** @type {{ free: boolean, balanceUsd?: number }} */ ({ free, balanceUsd: 12 }),
+                runs,
                 notices: ['Fictional preview notice.'],
               };
               if (expiredPreview) {
                 expiredPreview = false;
                 signedIn = false;
-                payload.cost = { free: false };
-                payload.notices.push('Sign in to see whether a free analysis is available and your balance.');
+                payload.runs = null;
+                payload.notices.push('Sign in to see how many runs are left.');
               }
-              text = previewError ? 'Fictional preview unavailable.' : JSON.stringify(payload);
+              text = previewError ? 'Fictional preview unavailable.'
+                : (payload.runs ? allowance + '\n' : '') + payload.notices.join('\n');
               if (previewError) payload = undefined;
             } else {
               payload = resultFiles ? { files: [{ path: 'prompt.md', bytes: 16, role: 'prompt' },
                 { path: 'lib/runtime.ts', bytes: 24, role: 'model-calling code' }] } : {};
               payload = { ...payload, kind: resultKind };
-              text = resultKind === 'findings' ? 'Full results: https://console.example.test/projects/fictional/findings\nNo findings.'
+              text = resultKind === 'findings' ? 'Full results: https://console.example.test/projects/fictional/findings\nNo findings.\n'
+                + (free ? 'This analysis used 1 run, and 1 of 3 runs are left this month.'
+                  : 'This analysis used 1 run, and 25 of 30 runs are left this billing period.')
                 : resultKind === 'refused' ? 'Fictional analysis refused.' : 'Choose a fictional agent folder.';
             }
           }

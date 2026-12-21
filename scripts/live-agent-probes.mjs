@@ -80,7 +80,12 @@ export async function overCapProbe({ run, safe, betaFree = () => false, runBased
   // releases the hold. Terminal output uses contract/cli-refusals.ts (MCP has
   // reason=max_dollars_exceeded); a generic transport failure is not a refusal.
   // Keep this sentence in sync with contract/cli-refusals.ts if the wording changes.
-  const refused = result.code === 1 && (result.stdout + result.stderr).includes("This analysis costs more than the limit you set, so it didn't start. Nothing was charged.");
+  const output = result.stdout + result.stderr;
+  const refused = result.code === 1 && [
+    "This analysis costs more than the limit you set, so it didn't start. This analysis didn't use a run.",
+    // Keep the pinned 0.4.3 CLI working until the coordinated pin change.
+    "This analysis costs more than the limit you set, so it didn't start. Nothing was charged.",
+  ].some(message => output.includes(message));
   const pass = refused && safe();
   return { pass, reason: pass ? 'Over-cap analysis refused; any reservation hold released without model work'
     : 'Over-cap analysis did not safely refuse and release its hold' };

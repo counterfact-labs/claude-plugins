@@ -8,6 +8,10 @@ import { cliPin } from './plugin-release.mjs';
 const root = process.argv[2] ?? fileURLToPath(new URL('../', import.meta.url));
 const timeoutMs = Number(process.argv[3] ?? 120_000);
 
+// The run-based CLI removed these tools. The skill still names them to forbid
+// calling them, so those references are not requirements on the MCP server.
+const REMOVED_TOOLS = new Set(['get_balance', 'waiting_fixes', 'claim_fix']);
+
 function skillTools(directory, tools = new Set()) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
@@ -17,7 +21,8 @@ function skillTools(directory, tools = new Set()) {
       for (const [, reference] of readFileSync(path, 'utf8').matchAll(/`([a-z][a-z0-9_]*_[a-z0-9_]+)`/g)) {
         // Server-wide permission rules are allowances, not individual tools.
         if (/^mcp__(?:plugin_counterfact_counterfact|counterfact)$/.test(reference)) continue;
-        tools.add(reference.replace(/^mcp__(?:plugin_counterfact_counterfact|counterfact)__/, ''));
+        const name = reference.replace(/^mcp__(?:plugin_counterfact_counterfact|counterfact)__/, '');
+        if (!REMOVED_TOOLS.has(name)) tools.add(name);
       }
     }
   }
