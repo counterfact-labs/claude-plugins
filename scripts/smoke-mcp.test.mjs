@@ -99,7 +99,7 @@ test('the real skill works with the pinned CLI 0.4.7 tool set', t => {
   const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
   const result = run(t, 'pinned-cli', skill, ['-y', '@counterfact-labs/cli@0.4.7', 'mcp']);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /0\.4\.5.*9 required tools/);
+  assert.match(result.stdout, /0\.4\.7.*9 required tools/);
 });
 
 for (const tool of ['waiting_fixes', 'claim_fix']) {
