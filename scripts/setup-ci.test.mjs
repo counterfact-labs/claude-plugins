@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { npxLaunch } from './npx-launch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -31,7 +32,7 @@ function fixture(t, { pin = '@counterfact-labs/cli@9.8.7' } = {}) {
   const project = join(directory, 'project with spaces');
   const bin = join(directory, 'bin');
   for (const path of [join(plugin, 'scripts'), project, bin]) mkdirSync(path, { recursive: true });
-  for (const name of ['setup-ci.mjs', 'plugin-release.mjs']) {
+  for (const name of ['setup-ci.mjs', 'plugin-release.mjs', 'npx-launch.mjs']) {
     copyFileSync(join(root, 'scripts', name), join(plugin, 'scripts', name));
   }
   writeFileSync(join(plugin, '.mcp.json'), JSON.stringify({ mcpServers: { counterfact: {
@@ -98,4 +99,23 @@ test('setup rejects unsupported flags before launching the CLI', t => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Unsupported setup option: --force/);
   assert.equal(existsSync(capture), false);
+});
+
+test('npx launch uses npx on macOS and Linux', () => {
+  for (const platform of ['darwin', 'linux']) {
+    assert.deepEqual(npxLaunch(['-y', 'x'], { platform }), { command: 'npx', args: ['-y', 'x'], options: {} });
+  }
+});
+
+test('npx launch on Windows runs npm npx-cli.js with the current Node', () => {
+  const execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  const cli = 'C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npx-cli.js';
+  const launch = npxLaunch(['-y', '--prefix=C:\\My Plugins\\counterfact\\', 'pkg@1.2.3'], { platform: 'win32', execPath, exists: path => path === cli });
+  assert.deepEqual(launch, { command: execPath, args: [cli, '-y', '--prefix=C:\\My Plugins\\counterfact\\', 'pkg@1.2.3'], options: {} });
+});
+
+test('npx launch on Windows falls back to npx.cmd with a shell and quoted arguments', () => {
+  const launch = npxLaunch(['-y', '--prefix=C:\\My Plugins\\counterfact\\'], { platform: 'win32', execPath: 'D:\\node\\node.exe', exists: () => false });
+  assert.deepEqual(launch, { command: 'npx.cmd', args: ['"-y"', '"--prefix=C:\\My Plugins\\counterfact\\"'], options: { shell: true } });
+  assert.throws(() => npxLaunch(['a"b'], { platform: 'win32', execPath: 'D:\\node\\node.exe', exists: () => false }), /Cannot pass/);
 });
