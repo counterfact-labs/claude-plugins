@@ -11,5 +11,6 @@ export function npxLaunch(args, { platform = process.platform, execPath = proces
   for (const arg of args) {
     if (/["%^&|<>]/.test(arg)) throw new Error(`Cannot pass ${arg} to npx.cmd safely. Run npx @counterfact-labs/cli ci setup in this repository instead.`);
   }
-  return { command: 'npx.cmd', args: args.map(arg => `"${arg}"`), options: { shell: true } };
+  // Backslashes before the closing quote are doubled so node.exe does not read the quote as escaped.
+  return { command: 'npx.cmd', args: args.map(arg => `"${arg.replace(/(\\+)$/, '$1$1')}"`), options: { shell: true } };
 }

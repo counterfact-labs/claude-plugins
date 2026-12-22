@@ -116,6 +116,6 @@ test('npx launch on Windows runs npm npx-cli.js with the current Node', () => {
 
 test('npx launch on Windows falls back to npx.cmd with a shell and quoted arguments', () => {
   const launch = npxLaunch(['-y', '--prefix=C:\\My Plugins\\counterfact\\'], { platform: 'win32', execPath: 'D:\\node\\node.exe', exists: () => false });
-  assert.deepEqual(launch, { command: 'npx.cmd', args: ['"-y"', '"--prefix=C:\\My Plugins\\counterfact\\"'], options: { shell: true } });
+  assert.deepEqual(launch, { command: 'npx.cmd', args: ['"-y"', '"--prefix=C:\\My Plugins\\counterfact\\\\"'], options: { shell: true } });
   assert.throws(() => npxLaunch(['a"b'], { platform: 'win32', execPath: 'D:\\node\\node.exe', exists: () => false }), /Cannot pass/);
 });
