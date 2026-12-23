@@ -13,7 +13,7 @@ const server = `#!${process.execPath}
 const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 const mode = process.env.FAKE_MCP_MODE;
-const version = mode === 'legacy' ? '0.2.9' : mode === 'terminal-preview' ? '0.2.11' : mode === 'pinned-cli' ? '0.4.11' : '1.2.3';
+const version = mode === 'legacy' ? '0.2.9' : mode === 'terminal-preview' ? '0.2.11' : mode === 'pinned-cli' ? '0.4.12' : '1.2.3';
 assert.deepEqual(process.argv.slice(2), mode === 'prefixed'
   ? ['-y', '--prefix=' + process.cwd(), '@counterfact-labs/cli@1.2.3', 'mcp']
   : ['-y', '@counterfact-labs/cli@' + version, 'mcp']);
@@ -95,9 +95,9 @@ test('the real skill works with the run-based CLI without get_balance', t => {
   assert.match(result.stdout, /9 required tools/);
 });
 
-test('the real skill works with the pinned CLI 0.4.11 tool set', t => {
+test('the real skill works with the pinned CLI 0.4.12 tool set', t => {
   const skill = readFileSync(new URL('../skills/counterfact/SKILL.md', import.meta.url), 'utf8');
-  const result = run(t, 'pinned-cli', skill, ['-y', '@counterfact-labs/cli@0.4.11', 'mcp']);
+  const result = run(t, 'pinned-cli', skill, ['-y', '@counterfact-labs/cli@0.4.12', 'mcp']);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /0\.4\.11.*9 required tools/);
 });
