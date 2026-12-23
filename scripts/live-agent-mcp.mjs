@@ -74,6 +74,9 @@ createInterface({ input: child.stdout }).on('line', line => {
     if (request?.method === 'tools/call' && request.params?.name === 'analyze_agent') {
       await event('/event', { kind: 'analysis', result: message.result });
     }
+    if (request?.method === 'tools/call' && request.params?.name === 'preview_analysis') {
+      await event('/event', { kind: 'preview', result: message.result });
+    }
     if (request?.method === 'tools/call' && request.params?.name === 'analysis_status') {
       await event('/event', { kind: 'analysis_status', id: request.params.arguments?.id, result: message.result });
     }

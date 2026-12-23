@@ -48,7 +48,7 @@ export async function startBridge({ key, budget, folder, free = false }) {
   const failure = new AbortController();
   const probeStop = new AbortController();
   const pendingRequests = new Set();
-  const state = { attempts: 0, servers: [], results: [], statuses: [], statusReads: 0, receipts: [], reservations: new Map(), failures: [], refusals: [], findings: [], findingIds: [], coverageSupported: false, reservationRequests: 0 };
+  const state = { attempts: 0, servers: [], results: [], previews: [], statuses: [], statusReads: 0, receipts: [], reservations: new Map(), failures: [], refusals: [], findings: [], findingIds: [], coverageSupported: false, reservationRequests: 0 };
   const fail = message => {
     state.failures.push(message);
     failure.abort(new Error(message));
@@ -113,6 +113,7 @@ export async function startBridge({ key, budget, folder, free = false }) {
       if (request.url === '/event') {
         if (body.kind === 'initialize') state.servers.push(body.result?.serverInfo);
         else if (body.kind === 'analysis') state.results.push(body.result);
+        else if (body.kind === 'preview') state.previews.push(body.result);
         else if (body.kind === 'analysis_status') state.statuses.push({ id: body.id ?? state.results[0]?.structuredContent?.id, result: body.result });
         else if (body.kind === 'tools') state.coverageSupported = body.tools?.some(tool => ['analyze_agent', 'analysis_status'].includes(tool.name) &&
           tool.outputSchema?.properties?.coverage) ?? false;
