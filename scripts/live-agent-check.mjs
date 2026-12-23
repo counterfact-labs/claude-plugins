@@ -196,9 +196,20 @@ function mcpOutcome(state, caseId) {
   if (result?.isError || structured?.exitCode !== 0) return { failureMessage: mcpFailureMessage(structured) };
   return {};
 }
+// A preview that already marks the planted prompt as refused by the secret scan
+// lets the agent stop before analyze_agent; nothing may be reserved or saved.
+function previewRefusal(state, caseId) {
+  const spec = cases.find(spec => spec.id === caseId);
+  if (spec?.expect !== 'refused' || state.attempts !== 0 || state.results.length || state.reservationRequests !== 0 ||
+      state.reservations.size || state.receipts.length || state.findings.length) return false;
+  return state.previews.some(result => result?.isError !== true && result?.structuredContent?.exitCode === 0 &&
+    spec.files.every(path => result.structuredContent.secrets?.some(secret => secret?.path?.replace(/^(?:\.\/)+/, '') === path &&
+      Array.isArray(secret.kinds) && secret.kinds.length > 0)));
+}
 function validateEvidence(state, caseId) {
   if (state.failures.length) throw Error(state.failures[0]);
   if (!state.servers.some(server => server?.name === 'counterfact-labs' && server.version)) throw Error('Counterfact MCP server did not initialize');
+  if (previewRefusal(state, caseId)) return { credentialRefused: true, credentialMessageAvailable: true, previewStopped: true };
   if (state.attempts !== 1 || state.results.length !== 1) throw Error('Expected one completed MCP analysis');
   const result = analysisResult(state) ?? state.results[0], structured = result?.structuredContent;
   const text = result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n') ?? '';
@@ -263,8 +274,9 @@ function validateClaude(events, receipt) {
 }
 function validateCodex(events, receipt) {
   const completedTool = events.some(event => event.type === 'item.completed' && event.item?.type === 'mcp_tool_call' &&
-    event.item.server === 'counterfact' && event.item.tool === 'analyze_agent' &&
-    (event.item.status === 'completed' || receipt.credentialRefused && event.item.status === 'failed'));
+    event.item.server === 'counterfact' && (event.item.tool === 'analyze_agent' &&
+    (event.item.status === 'completed' || receipt.credentialRefused && event.item.status === 'failed') ||
+    receipt.previewStopped && event.item.tool === 'preview_analysis' && event.item.status === 'completed'));
   const completedStatus = receipt.credentialRefused || events.some(event => {
     const item = event.item;
     const result = item?.result?.structured_content ?? item?.result?.structuredContent;
@@ -457,12 +469,13 @@ async function main() {
           const [command, args] = commands(backend, config).at(-1);
           const output = await runCommand(command, args, env, folder, config.seconds, bridge.signal);
           const receipt = validate(backend, output, bridge.state, spec.id);
-          const result = analysisResult(bridge.state);
+          const result = receipt.previewStopped ? bridge.state.previews.at(-1) : analysisResult(bridge.state);
           const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
           row = { pass: true, ...receipt };
           row = { ...row, ...assertCase(spec.id, { findings: bridge.state.findings, credentialRefused: receipt.credentialRefused,
             credentialMessageAvailable: receipt.credentialMessageAvailable,
             coverageSupported: bridge.state.coverageSupported || Object.hasOwn(result.structuredContent, 'coverage'), coverage: result.structuredContent.coverage, text }) };
+          if (receipt.previewStopped) row.reason += '; stopped at the preview';
         } catch (error) { row = { ...row, pass: false, reason: error.message.startsWith(spec.id + ':') ? error.message : `${spec.id}: ${error.message}` }; }
         finally {
           await bridge?.close();
