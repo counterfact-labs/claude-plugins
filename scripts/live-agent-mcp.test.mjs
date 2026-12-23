@@ -27,7 +27,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   } }) + '\\n');
 });
 `, { mode: 0o755 });
-    const child = spawn(process.execPath, [adapter, '-y', '@counterfact-labs/cli@0.4.12', 'mcp'], {
+    const child = spawn(process.execPath, [adapter, '-y', '@counterfact-labs/cli@0.4.13', 'mcp'], {
       env: { ...process.env, HOME: join(root, 'home'), LIVE_AGENT_REAL_NPX: npx,
         LIVE_AGENT_BRIDGE: bridge.url, LIVE_AGENT_TOKEN: bridge.token },
       stdio: ['pipe', 'pipe', 'pipe'], detached: true,
