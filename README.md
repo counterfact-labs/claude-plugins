@@ -13,7 +13,7 @@ Requires Node.js 22 or later.
 
    If `/counterfact` doesn't show up yet, run `/reload-plugins` (or restart Claude Code).
 
-3. Allow once, so auto mode doesn't stop analyses: in Claude Code run `/permissions`, choose Allow, and add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status`. The status tool is read-only. An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read. Secret and ignored files are skipped. `/counterfact` offers to do this for you the first time.
+3. Allow once, so auto mode doesn't stop analyses: in Claude Code run `/permissions`, choose Allow, and add `mcp__plugin_counterfact_counterfact__analyze_agent` and `mcp__plugin_counterfact_counterfact__analysis_status`. The status tool is read-only. An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read. Ignored files, credential files, and test files that contain credentials are skipped, and if any other file contains a credential, the analysis stops before sending anything and uses no run. `/counterfact` offers to do this for you the first time.
 
    If you use Claude Code's sandbox, allow relay.counterfactlabs.com and app.counterfactlabs.com when Claude Code asks, or add both to the sandbox's allowed domains.
 
@@ -27,7 +27,7 @@ The plugin starts `npx -y --prefix="${CLAUDE_PLUGIN_ROOT}" @counterfact-labs/cli
 
 ## Add the check to CI
 
-Ask Claude to "add Counterfact to CI", or run the command below to open a pull request adding the Counterfact GitHub check. No Counterfact account, token, or sign-in is needed, and no agent contents leave the machine during setup.
+Ask Claude to "add Counterfact to CI", or run the command below to open a pull request adding the Counterfact GitHub check. No Counterfact account, token, or sign-in is needed. To find the agents, setup sends the repository's files, encrypted so that Counterfact cannot read them, to Counterfact's analysis server; it starts no analysis and uses no run.
 
 ```text
 /counterfact:setup-ci
