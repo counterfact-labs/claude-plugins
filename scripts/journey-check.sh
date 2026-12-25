@@ -15,27 +15,18 @@ AGENT=agents/add-and-fix
 CONSOLE=https://app.counterfactlabs.com
 PLUGIN_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
-: "${GH_TOKEN:?GH_TOKEN is required}" "${COUNTERFACT_LIVE_TEST_KEY:?COUNTERFACT_LIVE_TEST_KEY is required}"
+CLONE=
+RESET=0
 
-WORK=$(mktemp -d); chmod 700 "$WORK"
-CURRENT=setup; STARTED=$SECONDS
-printf '| step | result | seconds |\n|---|---|---|\n' >> "$SUMMARY"
-# Subshells only pass the failure up; the main shell names the step once.
+# Subshells only pass the failure up; the main shell names the step once, then puts the test repository
+# back to its seed so its own daily schedule spends nothing while the job is failing.
 on_error() { (( BASH_SUBSHELL )) && exit 1
-  echo "| $CURRENT | FAIL | $((SECONDS - STARTED)) |" >> "$SUMMARY"; echo "::error title=Journey check failed::$CURRENT failed (line $1)"; exit 1; }
-trap 'on_error $LINENO' ERR
-trap 'rm -rf "$WORK"' EXIT
+  trap - ERR
+  echo "| $CURRENT | FAIL | $((SECONDS - STARTED)) |" >> "$SUMMARY"; echo "::error title=Journey check failed::$CURRENT failed (line $1)"
+  if (( RESET )); then reset_repo >/dev/null 2>&1 || echo '::warning::Could not reset the test repository after the failure'; fi
+  exit 1; }
 step() { CURRENT=$1; STARTED=$SECONDS; echo "::group::$1"; "${@:2}"; echo "::endgroup::"; echo "$1: $((SECONDS - STARTED)) s"; echo "| $1 | PASS | $((SECONDS - STARTED)) |" >> "$SUMMARY"; }
 fail() { echo "$*" >&2; return 1; }
-
-# A home of its own: the CLI, the MCP server, gh, and git read nothing from the runner's user.
-export HOME=$WORK/home; unset XDG_CONFIG_HOME COUNTERFACT_TOKEN
-mkdir -p "$HOME/.config/counterfact-labs"
-(umask 077; jq -n --arg baseUrl "$CONSOLE" '{baseUrl: $baseUrl, token: env.COUNTERFACT_LIVE_TEST_KEY}' > "$HOME/.config/counterfact-labs/credentials")
-unset COUNTERFACT_LIVE_TEST_KEY
-git config --global user.name 'Counterfact journey check'; git config --global user.email journey-check@example.invalid
-gh auth setup-git >/dev/null
-CLONE=$WORK/repo
 
 versions() {
   PIN=$(jq -r '.mcpServers.counterfact.args[] | select(startswith("@counterfact-labs/cli@"))' "$PLUGIN_ROOT/.mcp.json")
@@ -57,6 +48,7 @@ reset_repo() {
   done
   gh secret delete COUNTERFACT_TOKEN -R "$REPO" 2>/dev/null || true
   git -C "$CLONE" fetch -q origin && git -C "$CLONE" reset -q --hard origin/main
+  RESET=1
 }
 
 cli_analysis() {
@@ -82,10 +74,12 @@ cli_finding() {
   [[ "$by_number" == "$by_id" ]] || fail "finding $CLI_NUMBER in the analyzed folder shows: $by_number"
 }
 
-# The plugin's own MCP command from .mcp.json, in a fresh session started in the analyzed repository.
+# The plugin's MCP command from .mcp.json as a JSON array, with the plugin root replaced by $1.
+mcp_command() { jq -c --arg root "$1" '.mcpServers.counterfact | [.command] + [.args[] | split("${CLAUDE_PLUGIN_ROOT}") | join($root)]' "$PLUGIN_ROOT/.mcp.json"; }
+
+# The plugin's own MCP command, in a fresh session started in the analyzed repository.
 plugin_mcp() {
-  local command; mkdir -p "$WORK/plugin"
-  command=$(jq -c --arg root "$WORK/plugin" '.mcpServers.counterfact | [.command] + [.args[] | split("${CLAUDE_PLUGIN_ROOT}") | join($root)]' "$PLUGIN_ROOT/.mcp.json")
+  local command; mkdir -p "$WORK/plugin"; command=$(mcp_command "$WORK/plugin")
   (cd "$CLONE" && MCP_COMMAND=$command NUMBER=$CLI_NUMBER PROJECT=$CLI_PROJECT TITLE=$CLI_TITLE timeout 300 node --input-type=module -e '
     import { spawn } from "node:child_process";
     import { createInterface } from "node:readline";
@@ -164,12 +158,16 @@ pr_check() {
   echo "#$pr: run $run, reply after $((SECONDS - started)) s"
 }
 
+# Finding ids the CLI prints in a CI log, as "<id> (High) <title> <file>:<line>. Fix: ...".
+ci_ids() { { grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} \((Critical|High|Medium|Low)\) ' "$1" || true; } | cut -d' ' -f1 | sort -u; }
+# Finding titles in the Action's reply, one per "**High** · <title>\" line, without Markdown escapes.
+reply_titles() { sed -n 's/^\*\*\(Critical\|High\|Medium\|Low\)\*\* · \(.*\)\\$/\2/p' "$1" | sed 's/\\\(.\)/\1/g'; }
+
 # Names, counts, and ids agree: every id the CI log prints opens with the CLI's account (E2E-6), under the
 # title the reply shows; and for a first check, the reply lists every finding the log does.
 agree() { # pr, compare-counts
   local pr=$1 id title ids reply_titles
-  ids=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} \((Critical|High|Medium|Low)\) ' "$WORK/$pr.log" | cut -d' ' -f1 | sort -u || true)
-  reply_titles=$(sed -n 's/^\*\*\(Critical\|High\|Medium\|Low\)\*\* · \(.*\)\\$/\2/p' "$WORK/$pr.reply" | sed 's/\\\(.\)/\1/g')
+  ids=$(ci_ids "$WORK/$pr.log"); reply_titles=$(reply_titles "$WORK/$pr.reply")
   : > "$WORK/$pr.titles"
   for id in $ids; do
     title=$(finding_line "$id") || fail "CI finding $id does not open with the live check account"
@@ -200,21 +198,40 @@ second_check() {
   agree "$REFUND_PR" no-counts
 }
 
-step versions versions
-step reset reset_repo
-step 'CLI analysis' cli_analysis
-step 'CLI finding by number' cli_finding
-step 'plugin MCP get_finding' plugin_mcp
-step 'setup pull request' setup_pr
-step 'merge setup pull request' merge "$SETUP_PR"
-step 'open the fix pull request' open_pr journey-fix 'Extend the return window to 45 days' "sed -i 's/within 30 days/within 45 days/' $AGENT/system_prompt.md"
-FIX_PR=$PR
-step 'first /counterfact check' first_check
-step 'merge the fix' merge "$FIX_PR"
-step 'daily check' daily_check
-step 'open the second pull request' open_pr journey-refunds 'Promise refunds in 2 business days' "printf '\nTell customers refunds post within 2 business days of the return being scanned.\n' >> $AGENT/system_prompt.md"
-REFUND_PR=$PR
-step 'second /counterfact check' second_check
-# Leave main without the workflow, so the test repository's own daily schedule spends nothing.
-step cleanup reset_repo
-echo "Journey passed: 4 analyses (1 CLI, 3 CI), projects CLI $CLI_PROJECT; https://github.com/$REPO/pulls?q=is%3Apr"
+main() {
+  : "${GH_TOKEN:?GH_TOKEN is required}" "${COUNTERFACT_LIVE_TEST_KEY:?COUNTERFACT_LIVE_TEST_KEY is required}"
+  WORK=$(mktemp -d); chmod 700 "$WORK"; CLONE=$WORK/repo
+  CURRENT=setup; STARTED=$SECONDS
+  printf '| step | result | seconds |\n|---|---|---|\n' >> "$SUMMARY"
+  trap 'on_error $LINENO' ERR
+  trap 'rm -rf "$WORK"' EXIT
+  # A home of its own: the CLI, the MCP server, gh, and git read nothing from the runner's user.
+  export HOME=$WORK/home; unset XDG_CONFIG_HOME COUNTERFACT_TOKEN
+  mkdir -p "$HOME/.config/counterfact-labs"
+  (umask 077; jq -n --arg baseUrl "$CONSOLE" '{baseUrl: $baseUrl, token: env.COUNTERFACT_LIVE_TEST_KEY}' > "$HOME/.config/counterfact-labs/credentials")
+  unset COUNTERFACT_LIVE_TEST_KEY
+  git config --global user.name 'Counterfact journey check'; git config --global user.email journey-check@example.invalid
+  gh auth setup-git >/dev/null
+
+  step versions versions
+  step reset reset_repo
+  step 'CLI analysis' cli_analysis
+  step 'CLI finding by number' cli_finding
+  step 'plugin MCP get_finding' plugin_mcp
+  step 'setup pull request' setup_pr
+  step 'merge setup pull request' merge "$SETUP_PR"
+  step 'open the fix pull request' open_pr journey-fix 'Extend the return window to 45 days' "sed -i 's/within 30 days/within 45 days/' $AGENT/system_prompt.md"
+  FIX_PR=$PR
+  step 'first /counterfact check' first_check
+  step 'merge the fix' merge "$FIX_PR"
+  step 'daily check' daily_check
+  step 'open the second pull request' open_pr journey-refunds 'Promise refunds in 2 business days' "printf '\nTell customers refunds post within 2 business days of the return being scanned.\n' >> $AGENT/system_prompt.md"
+  REFUND_PR=$PR
+  step 'second /counterfact check' second_check
+  # Leave main without the workflow, so the test repository's own daily schedule spends nothing.
+  step cleanup reset_repo
+  echo "Journey passed: 4 analyses (1 CLI, 3 CI), projects CLI $CLI_PROJECT; https://github.com/$REPO/pulls?q=is%3Apr"
+}
+
+# Tests source this file for its parsing functions; only a direct run starts the journey.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
