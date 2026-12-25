@@ -46,7 +46,7 @@ createInterface({input:process.stdin}).on('line', async line => {
 `);
   chmodSync(npm, 0o755);
   const child = spawn(process.execPath, [new URL('../../scripts/live-agent-mcp.mjs', import.meta.url).pathname,
-    '-y', '@counterfact-labs/cli@0.4.14', 'mcp'], {
+    '-y', '@counterfact-labs/cli@0.4.15', 'mcp'], {
     cwd: root, env: { ...process.env, LIVE_AGENT_REAL_NPX: npm, LIVE_AGENT_BRIDGE: bridge.url,
       LIVE_AGENT_TOKEN: bridge.token }, stdio: ['pipe', 'pipe', 'pipe'],
   });
