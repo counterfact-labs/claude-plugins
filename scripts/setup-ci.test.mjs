@@ -119,3 +119,14 @@ test('npx launch on Windows falls back to npx.cmd with a shell and quoted argume
   assert.deepEqual(launch, { command: 'npx.cmd', args: ['"-y"', '"--prefix=C:\\My Plugins\\counterfact\\\\"'], options: { shell: true } });
   assert.throws(() => npxLaunch(['a"b'], { platform: 'win32', execPath: 'D:\\node\\node.exe', exists: () => false }), /Cannot pass/);
 });
+
+test('setup-ci tells the user what setup sends and when the first check runs', () => {
+  const skill = readFileSync(join(root, 'skills/setup-ci/SKILL.md'), 'utf8');
+  // The CLI's agent discovery reads repository files through the analysis server.
+  assert.doesNotMatch(skill, /No agent contents leave the machine/);
+  assert.doesNotMatch(readFileSync(join(root, "README.md"), "utf8"), /no agent contents leave the machine/);
+  assert.match(skill, /To find the agents, setup sends the repository's files, encrypted so that Counterfact cannot read them, to Counterfact's analysis server\. It starts no analysis and uses no run\./);
+  // The workflow has no push trigger, so merging starts no check.
+  assert.doesNotMatch(skill, /Merge it, and the first check runs/);
+  assert.match(skill, /After you merge it, the first check runs with the next daily check, or start it sooner from the repository's Actions tab\./);
+});

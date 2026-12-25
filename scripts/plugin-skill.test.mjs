@@ -38,7 +38,7 @@ test('/counterfact:counterfact resolves directly to the full workflow in one ski
   assert.match(opening, /privacy explanation below before sign-in/);
   // Pin the whole workflow so authentication, consent, pricing and background rules cannot drift.
   assert.equal(createHash('sha256').update(body).digest('hex'),
-    '25c7c4d9b01c794c6669fc07ee1cbee668155e675ce55c30381c6eb600ba7c19');
+    '3789d49b97faad1065c8d357dff8fd86b7ac34e2a134001bc2179be9eb286c19');
   assert.match(body, /Pass `proposal` with `agentName` and `files`/);
   assert.match(body, /Never run `counterfact-labs` or `npx @counterfact-labs\/cli` in the shell/);
   assert.match(body, /then list every returned finding as the tool's text lists it, keeping its order and group headings/);
@@ -282,4 +282,9 @@ test('a sign-in notice takes precedence over the run allowance and consent', () 
   const consent = text.split('\n5. ')[1]?.split('\n6. ')[0] ?? '';
   assert.match(consent, /If a preview notice asks the user to sign in, show that notice and repeat step 1 before stating the account's run allowance or asking for file consent/);
   assert.match(consent, /after sign-in, repeat steps 4 and 5/);
+});
+
+test('the skill stops at a preview whose files the secret scan refuses', () => {
+  const skill = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
+  assert.match(skill, /If the preview marks files as refused by the secret scan \(its `secrets` list, or "refused:" in its text\), list those files with the kind of secret, say that the analysis would stop before sending anything and would not use a run, and do not call `analyze_agent` until a new preview shows no refused files\./);
 });

@@ -6,7 +6,7 @@ import test from 'node:test';
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
 test('README includes imported project files in the disclosed scope', () => {
-  assert.match(readme, /An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read\. Secret and ignored files are skipped\./);
+  assert.match(readme, /An analysis may send the agent files you choose, the project files they import, and repository-wide files the analysis can read\. Ignored files, credential files, and test files that contain credentials are skipped, and if any other file contains a credential, the analysis stops before sending anything and uses no run\./);
   assert.doesNotMatch(readme, /Only agent files from the folder you choose are sent/);
 });
 
@@ -21,7 +21,7 @@ test('the skill explains sharing in three sentences before either sign-in flow r
   assert.equal(notice.split('.').filter(sentence => sentence.trim()).length, 3);
   assert.match(notice, /An analysis may send the contents of the agent files you choose, the project files they import, and repository-wide files the analysis can read, encrypted so that Counterfact cannot read them, and sent through Counterfact's analysis server to Anthropic's Claude, which runs the analysis\./);
   assert.match(notice, /Your sign-in token; your repository's remote address, branch and commit; the agent folder's name and path within the repository, and whether it has uncommitted changes; file names and sizes; and findings with code quotes are sent to the Counterfact web console/);
-  assert.match(notice, /Secret and ignored files are skipped/);
+  assert.match(notice, /if any other file contains a credential, the analysis stops before sending anything and uses no run/);
   assert.ok(text.indexOf('Before starting sign-in or the first analysis in a conversation, say:') < text.indexOf('1. Inspect the available Counterfact tool schemas.'));
   assert.match(text, /regardless of `analyzeToolAllowed`/);
   assert.doesNotMatch(notice, /zero data retention|stores nothing/i);
