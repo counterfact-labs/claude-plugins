@@ -98,6 +98,9 @@ test('background skill falls back to analyze_agent results and blocking cancella
   const text = readFileSync(join(root, 'skills/counterfact/SKILL.md'), 'utf8');
   assert.match(text, /If `analysis_status` is unavailable in an older CLI, or `analyze_agent` returns a final result immediately, handle the `analyze_agent` result as before/);
   assert.match(text, /For an older CLI that blocks in `analyze_agent`, Claude Code cancels a tool call after 15 minutes; cancelling that call or reaching the limit stops the analysis/);
+  // The 15 minutes in that sentence is the MCP server timeout Claude Code applies to each tool call.
+  const mcp = JSON.parse(readFileSync(join(root, '.mcp.json'), 'utf8'));
+  assert.equal(mcp.mcpServers.counterfact.timeout, 15 * 60 * 1000);
 });
 
 test('background skill discloses session interruption and repeats consent only on a user-requested retry', () => {
