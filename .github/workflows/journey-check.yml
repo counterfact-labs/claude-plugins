@@ -1,0 +1,65 @@
+# Nightly journey on production with real GitHub (internal operations; no public README changes).
+# scripts/journey-check.sh runs one person's path end to end: CLI analysis, finding by number, the plugin's
+# MCP server, `ci setup` opening the setup pull request, merging it, `/counterfact` on a pull request, the
+# daily check, and a second pull request compared against main, in counterfact-labs/journey-check (private,
+# fictional agent, reset to its seed tag before and after each run).
+# Account: the live check account (COUNTERFACT_LIVE_TEST_KEY), free during the Personal beta and exempt from
+# its daily limit. Four analyses a night; the CLI analysis caps the price at $1, so a priced run stops the job
+# before any CI check spends. No coding-agent session, so no Claude spend.
+# Secrets: COUNTERFACT_LIVE_TEST_KEY, JOURNEY_GITHUB_TOKEN (fine-grained, journey-check only); never print values.
+# A failure names its step, and opens or comments on the "Journey check failed" issue.
+name: Journey check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '47 8 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: journey-check
+  cancel-in-progress: false
+
+jobs:
+  journey:
+    name: Journey on production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Run the journey
+        env:
+          GH_TOKEN: ${{ secrets.JOURNEY_GITHUB_TOKEN }}
+          COUNTERFACT_LIVE_TEST_KEY: ${{ secrets.COUNTERFACT_LIVE_TEST_KEY }}
+        run: |
+          set +x
+          if [[ -z "$GH_TOKEN" || -z "$COUNTERFACT_LIVE_TEST_KEY" ]]; then
+            echo '::error title=Journey check failed::secrets: JOURNEY_GITHUB_TOKEN and COUNTERFACT_LIVE_TEST_KEY are required'
+            exit 1
+          fi
+          scripts/journey-check.sh
+
+      - name: Report the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          issue=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search 'in:title "Journey check failed"' --json number -q '.[0].number // empty')
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title 'Journey check failed' --body "The nightly journey failed; the run's summary names the step: $RUN_URL"
+          fi
