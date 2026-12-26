@@ -94,3 +94,18 @@ test('the workflow runs nightly and by hand, with its two secrets only in the jo
   for (const step of steps.filter(step => step !== journey)) assert.doesNotMatch(JSON.stringify(step), /secrets\./);
   assert.equal(steps.at(-1).if, 'failure()');
 });
+
+test('finding_line runs in the given folder and fails with the CLI\'s message, also on the left of ||', t => {
+  const cli = [
+    '#!/usr/bin/env bash',
+    'if [[ "$PWD" == */agent ]]; then echo "F-1 Returns close at 30 days"; else echo "Finding numbers belong to a project. Run this command from the folder you analyzed."; exit 1; fi',
+  ].join('\n');
+  const setup = 'mkdir agent; chmod +x cli.sh; CLONE=$PWD; WORK=$PWD; CLI=("$PWD/cli.sh")';
+  const ok = run(t, `${setup}; finding_line "$CLONE/agent" F-1`, { 'cli.sh': cli });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, 'F-1 Returns close at 30 days\n');
+  const failed = run(t, `${setup}; x=$(finding_line "$CLONE" F-1) || { echo "caught"; exit 3; }; echo "passed: $x"`, { 'cli.sh': cli });
+  assert.equal(failed.status, 3, failed.stdout);
+  assert.equal(failed.stdout, 'caught\n');
+  assert.match(failed.stderr, /finding F-1 in .*: Finding numbers belong to a project\. Run this command from the folder you analyzed\./);
+});

@@ -65,7 +65,7 @@ cli_analysis() {
 # $1 is the folder to run in; the CLI's own message goes into the failure when the command fails.
 finding_line() {
   local dir=$1; shift
-  (cd "$dir" && timeout 60 "${CLI[@]}" finding "$@" > "$WORK/finding.txt" 2>&1) || fail "finding $* in ${dir#"$CLONE"/}: $(head -c 400 "$WORK/finding.txt")"
+  (cd "$dir" && timeout 60 "${CLI[@]}" finding "$@" > "$WORK/finding.txt" 2>&1) || { fail "finding $* in ${dir#"$CLONE"/}: $(head -c 400 "$WORK/finding.txt")"; return 1; }
   head -1 "$WORK/finding.txt"
 }
 
