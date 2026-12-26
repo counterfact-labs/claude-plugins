@@ -62,15 +62,20 @@ cli_analysis() {
 }
 
 # The first line of `finding` is "F-n <title>"; it reads the console's record of the finding.
-finding_line() { (cd "$CLONE" && timeout 60 "${CLI[@]}" finding "$@" > "$WORK/finding.txt") && head -1 "$WORK/finding.txt"; }
+# $1 is the folder to run in; the CLI's own message goes into the failure when the command fails.
+finding_line() {
+  local dir=$1; shift
+  (cd "$dir" && timeout 60 "${CLI[@]}" finding "$@" > "$WORK/finding.txt" 2>&1) || fail "finding $* in ${dir#"$CLONE"/}: $(head -c 400 "$WORK/finding.txt")"
+  head -1 "$WORK/finding.txt"
+}
 
 cli_finding() {
   local by_id by_number
-  by_id=$(finding_line "$CLI_ID")
+  by_id=$(finding_line "$CLONE" "$CLI_ID")
   CLI_NUMBER=$(grep -oE '^F-[0-9]+' <<<"$by_id") || fail "finding $CLI_ID shows no F-number: $by_id"
   [[ "${by_id#"$CLI_NUMBER "}" == "$CLI_TITLE" ]] || fail "finding by id shows another title: $by_id"
   # E2E-1: the number the CLI just printed opens in the folder it analyzed.
-  by_number=$(finding_line "$CLI_NUMBER")
+  by_number=$(finding_line "$CLONE/$AGENT" "$CLI_NUMBER")
   [[ "$by_number" == "$by_id" ]] || fail "finding $CLI_NUMBER in the analyzed folder shows: $by_number"
 }
 
@@ -170,7 +175,7 @@ agree() { # pr, compare-counts
   ids=$(ci_ids "$WORK/$pr.log"); reply_titles=$(reply_titles "$WORK/$pr.reply")
   : > "$WORK/$pr.titles"
   for id in $ids; do
-    title=$(finding_line "$id") || fail "CI finding $id does not open with the live check account"
+    title=$(finding_line "$CLONE" "$id") || fail "CI finding $id does not open with the live check account"
     sed -E 's/^F-[0-9]+ //' <<<"$title" >> "$WORK/$pr.titles"
   done
   while IFS= read -r title; do
