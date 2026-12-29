@@ -23,7 +23,7 @@ jobs:
       pull-request: ${{ steps.request.outputs.pull-request }}
     steps:
       - id: request
-        uses: counterfact-labs/counterfact-action@91f765f52602491cb143b79fccfc5e9200e19f85  # v1
+        uses: counterfact-labs/counterfact-action@648709210a8e6e8fe3280bb1437a50a0e0beb0ea  # v1
         with:
           mode: gate
   check:
@@ -35,6 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: counterfact-labs/counterfact-action@91f765f52602491cb143b79fccfc5e9200e19f85  # v1
+      - uses: counterfact-labs/counterfact-action@648709210a8e6e8fe3280bb1437a50a0e0beb0ea  # v1
         with:
           token: ${{ secrets.COUNTERFACT_TOKEN }}
